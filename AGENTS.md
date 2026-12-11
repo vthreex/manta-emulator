@@ -1,6 +1,6 @@
 # Manta TV Firmware Emulator — Agent Guide
 
-Current state, verified features, and active work in progress live in [docs/STATUS.md](docs/STATUS.md). Older handoffs and session logs are archived in [docs/history/](docs/history/). `AGENTS.md` and `CLAUDE.md` have identical content; keep them in sync.
+Current state, verified features, and active work in progress live in [docs/STATUS.md](docs/STATUS.md). Older handoffs and session logs are archived in [docs/history/](docs/history/). `CLAUDE.md` only imports this file (`@AGENTS.md`), so edit `AGENTS.md` and both stay in sync.
 
 ## Project & Strict-by-Default Rule
 
