@@ -35,6 +35,48 @@ struct NativeAccess {
   void stop(const std::string& why, uint32_t a) { m.stop(why, a); }
   uint64_t mmioRead(uint32_t off, unsigned n) { return Msd309Machine::mmioRead(nullptr, off, n, &m); }
   void mmioWrite(uint32_t off, unsigned n, uint32_t v) { Msd309Machine::mmioWrite(nullptr, off, n, v, &m); }
+  bool allowFast3ffc = false;
+  bool seedDirect3ffc = false;
+  bool checkMvd3ffc = false;
+  uint64_t fast3ffcValidUntilDispatches_ = 0;
+  uint32_t fast3ffcVal_ = 0;
+  uint32_t fast3ffcKnown_ = 0;
+  bool initFast3ffc() {
+    allowFast3ffc = options.fastMmio && !m.trace_.is_open() && !m.replay_.is_open() && !options.stuckPollLimit && !options.pauseMmio;
+    seedDirect3ffc = options.symbolicInit && options.deferDiagnosticReads;
+    checkMvd3ffc = options.exploratoryDtvDemod;
+    fast3ffcValidUntilDispatches_ = 0;
+    return allowFast3ffc;
+  }
+  bool tryFastRead3ffc(uint32_t pc, uint32_t& out) {
+    if (!allowFast3ffc || (pc != 0x8053a1acu && pc != 0x8053a204u)) return false;
+    if (checkMvd3ffc && m.mvdPlaying_) m.mvdTick();
+    if (dispatches < fast3ffcValidUntilDispatches_) {
+      out = fast3ffcVal_;
+      if (seedDirect3ffc) m.preservedBits_.seedDirect2(pc == 0x8053a204u ? 3u : 2u, fast3ffcKnown_, 0x1f203ffcu, 0x1f203ffdu);
+      ++m.mmio_;
+      return true;
+    }
+    uint32_t known = 0;
+    const uint64_t tick = m.virtualTime_.cycles(dispatches);
+    if (!m.riu_.tryFastRead3ffc(tick, out, known)) return false;
+    uint64_t maxTick = m.riu_.writeLogFrom;
+    if (m.riu_.exploratoryGopVsyncLatch) {
+      if (m.riu_.gopAckDirty()) maxTick = 0;
+      else if (m.riu_.gopUpdatePending() && m.riu_.gopEdgeValidUntil() < maxTick) maxTick = m.riu_.gopEdgeValidUntil();
+    }
+    const uint32_t cpiVal = cpi();
+    if (maxTick > tick && cpiVal) {
+      fast3ffcVal_ = out;
+      fast3ffcKnown_ = known;
+      fast3ffcValidUntilDispatches_ = dispatches + (maxTick - tick) / cpiVal;
+    }
+    if (seedDirect3ffc) {
+      m.preservedBits_.seedDirect2(pc == 0x8053a204u ? 3u : 2u, known, 0x1f203ffcu, 0x1f203ffdu);
+    }
+    ++m.mmio_;
+    return true;
+  }
   void serviceRemote() { m.serviceVirtualRemote(); }
   void preview() { m.publishPreviewLive(); }
   bool previewDue() { return m.previewDue(); }
@@ -86,10 +128,20 @@ struct MachineBus : Bus {
       }
       return fault(c, addr, pc);
     }
+    if (p == 0x1f203ffcu && n == 2) {
+      clock(c);
+      uint32_t fv = 0;
+      if (a.tryFastRead3ffc(pc, fv)) return fv;
+    }
     if (p >= 0x1f000000u && p < 0x1f400000u) {
       sync(c, pc);
       clock(c);
       uint32_t v = uint32_t(a.mmioRead(p - 0x1f000000u, n));
+      if (pc == 0x8054793cu) {
+        static uint64_t cnt793c = 0;
+        if (cnt793c < 3 || v == 2) std::fprintf(stderr, "[8054793c] #%llu addr=%08x n=%u v=%04x disp=%llu\n", (unsigned long long)cnt793c, p, n, v, (unsigned long long)a.dispatches);
+        ++cnt793c;
+      }
       if (a.stopped) c.halt = true;
       static const uint32_t lockTrace = std::getenv("MANTA_LOCK_PC") ? uint32_t(std::strtoul(std::getenv("MANTA_LOCK_PC"), nullptr, 16)) : 0u;
       static struct PcHist { std::map<uint64_t, uint64_t> m; bool on = std::getenv("MANTA_MMIO_PCS") != nullptr;
@@ -138,6 +190,7 @@ struct MachineBus : Bus {
       return;
     }
     if (p >= 0x1f000000u && p < 0x1f400000u) {
+      if ((p & ~1u) == 0x1f203ffcu) a.fast3ffcValidUntilDispatches_ = 0;
       sync(c, pc);
       clock(c);
       a.mmioWrite(p - 0x1f000000u, n, v);
@@ -151,23 +204,43 @@ struct MachineBus : Bus {
 struct Runner {
   NativeAccess& a;
   uint64_t lastIcount = 0;
+  uint64_t lastServiceDispatches = 0;
   pages::Host pages;
 };
 
 static void after_run(CPU& c, uint32_t pc, void* ctx) {
   auto& r = *static_cast<Runner*>(ctx);
   auto& a = r.a;
+  a.fast3ffcValidUntilDispatches_ = 0;
   uint64_t delta = c.icount - r.lastIcount;
   r.lastIcount = c.icount;
-  uint64_t prev = a.dispatches, cur = prev + delta;
-  a.dispatches = cur;
+  a.dispatches += delta;
+  uint64_t cur = a.dispatches;
+  uint64_t prev = r.lastServiceDispatches;
+  r.lastServiceDispatches = cur;
   c.last_pc = pc;
   if (a.stopped) { c.halt = true; return; }
-  r.pages.service(c, cur);
+  if (r.pages.needsService(cur)) r.pages.service(c, cur);
   // the interpreter's hook runs these on exact multiples of 0x4000 dispatches; here on the first run boundary after crossing
   const uint64_t blocks = (cur >> 14) - (prev >> 14);
   if (blocks) {
-    if (a.options.exploratoryCopro) for (uint64_t i = 0; i < blocks; ++i) a.copro().run(0x4000);
+    if (a.options.exploratoryCopro) {
+      auto& cp = a.copro();
+      const uint32_t cpc = cp.pc();
+      // Only sleep the OpenRISC idle loop AFTER the boot logo JPEG decode has completed (and boot is past 650M dispatches),
+      // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2.
+      const bool postBoot = cp.jpd.completed >= 1 && cur >= 650000000ull;
+      const bool idleSleep = postBoot && !cp.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu;
+      if (idleSleep) {
+        cp.advanceTimer(blocks * 0x4000);
+      } else if (postBoot) {
+        // Post-boot (e.g. ATV/DTV): run OpenRISC at 1/16 MIPS rate (1024 insns per 16384 MIPS insns) so it stays responsive
+        // to mailbox/TSP interrupts without dragging native MIPS speed from ~330 M/s down to ~7 M/s!
+        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x400);
+      } else {
+        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x4000);
+      }
+    }
     if (a.remoteWork()) a.serviceRemote();
     c.ext_irq = a.irqLines();
   }
@@ -244,9 +317,20 @@ static uint32_t nativeTakeover(NativeAccess& a, CPU& c, MachineBus& bus, Runner&
   c.ip7 = (a.cpu.reg(UC_MIPS_REG_CP0_CAUSE) >> 15) & 1;
   c.ext_irq = a.irqLines();
   c.bus = &bus;
+  if (a.initFast3ffc()) {
+    c.fast_read3ffc = [](void* ctx, CPU& cpu, uint32_t pc, uint32_t& out) -> bool {
+      auto* b = static_cast<MachineBus*>(ctx);
+      b->clock(cpu);
+      return b->a.tryFastRead3ffc(pc, out);
+    };
+    c.fast_ctx = &bus;
+  }
   }
   hooks.after_run = after_run;
+  hooks.fast_poll = false;
+  hooks.after_mask = a.options.previewStore ? std::min<uint64_t>(0x3fffull, a.options.previewMask) : 0x3fffull;
   bus.lastIcount = &runner.lastIcount;
+  runner.lastServiceDispatches = a.dispatches;
   hooks.ctx = &runner;
   runner.pages.testOskAt = a.options.exploratoryOskTestAt;
   runner.pages.attach(hooks);

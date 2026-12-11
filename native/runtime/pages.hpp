@@ -48,6 +48,10 @@ public:
   std::atomic<bool>* activeFlag = nullptr;                // mirrored for the presenter (it sends characters instead of remote functions while a page is open)
 
   void attach(RunHooks& hooks);                           // registers the dispatcher entry hooks
+  bool needsService(uint64_t d) const {
+    static const bool hasPeek = std::getenv("MANTA_PEEK") != nullptr;
+    return hasPeek || state_ != kIdle || (testOskAt && !testDone_ && d >= testOskAt);
+  }
   void service(CPU& c, uint64_t dispatches);              // called between runs
   bool onFunction(const std::string& function);           // remote filter: true = consumed (never reaches the firmware)
 

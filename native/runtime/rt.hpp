@@ -20,6 +20,8 @@ struct CPU {
   uint8_t* ram = nullptr;
   uint32_t ram_size = 0;
   Bus* bus = nullptr;
+  bool (*fast_read3ffc)(void* ctx, CPU& c, uint32_t pc, uint32_t& out) = nullptr;
+  void* fast_ctx = nullptr;
   int wait = 0;
   uint32_t count_off = 0;         // Count = (uint32)(icount * count_per_insn) + count_off
   uint32_t count_per_insn = 8;    // ASSUMPTION: same virtual-time ratio as the interpreter-based emulator (--exploratory-cpi 16 => 8 Count ticks per instruction)
@@ -30,6 +32,8 @@ struct CPU {
   bool fatal = false;
   bool halt = false;              // set by the bus/hooks to end the run loop
   uint64_t timer_irqs = 0, ext_irqs = 0, exceptions = 0;
+  uint64_t bus_write_seq = 0;
+  uint64_t ram_write_seq = 0;
   uint32_t ring[64] = {};         // recently dispatched run starts, for diagnostics
   unsigned ring_i = 0;
   void* hooks = nullptr;          // the RunHooks of the active run_guest (for nested guest calls)
@@ -63,6 +67,8 @@ struct RunHooks {
   uint32_t trace_pc[4] = {0, 0, 0, 0}, trace_reg[4] = {0, 0, 0, 0}, trace_val[4] = {0, 0, 0, 0};   // diagnostic: log entries of trace_pc[i] where r[trace_reg[i]] == trace_val[i] (trace_reg 0 = any)
   uint64_t trace_base = 0;
   uint32_t skip_pc = 0;   // EXPLORATORY (opt-in): a call entering this guest function returns at once (v0 = 0) without running it; 0 = off
+  bool fast_poll = false; // EXPLORATORY (--fast-mmio): fast-forward pure read-only poll loops toward CP0 Compare
+  uint64_t after_mask = 0; // batch after_run to block boundaries when pages/hooks are idle
 };
 uint64_t run_guest(CPU& c, uint32_t pc, uint64_t limit, RunHooks* hooks = nullptr);
 constexpr uint32_t kInjectReturn = 0xbfffff10u;   // trampoline address a function called through CPU::inject returns to

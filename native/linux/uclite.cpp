@@ -20,8 +20,9 @@ struct Region {
   uc_cb_mmio_write_t wr = nullptr; void* wrUser = nullptr;
 };
 struct uc_struct {
+  uint32_t gpr[33] = {};                    // flat GPR[0..31] + PC[32] at offset 0 for Engine::gpr direct view
   std::vector<Region> regions;
-  uint32_t regs[UC_MIPS_REG_ENDING] = {};   // flat register file: the native CPU syncs all registers to the machine before every MMIO access
+  uint32_t regs[UC_MIPS_REG_ENDING] = {};   // remaining CP0 / HI / LO registers
 };
 static constexpr size_t kBlob = 11196;
 struct __attribute__((packed)) uc_context { size_t payload; uint8_t blob[kBlob]; };   // packed: uc_context_size() - payload must be the blob offset (snapshot.cpp)
@@ -57,8 +58,21 @@ uc_err uc_mem_write(uc_engine* uc, uint64_t a, const void* in, uint64_t n) {
   for (size_t i = 0; i < n; ++i) r->wr(uc, a + i - r->begin, 1, p[i], r->wrUser);
   return UC_ERR_OK;
 }
-uc_err uc_reg_read(uc_engine* uc, int id, void* v) { uint32_t x = (id >= 0 && id < UC_MIPS_REG_ENDING) ? uc->regs[id] : 0; std::memcpy(v, &x, 4); return UC_ERR_OK; }
-uc_err uc_reg_write(uc_engine* uc, int id, const void* v) { if (id < 0 || id >= UC_MIPS_REG_ENDING) return UC_ERR_ARG; std::memcpy(&uc->regs[id], v, 4); return UC_ERR_OK; }
+uc_err uc_reg_read(uc_engine* uc, int id, void* v) {
+  uint32_t x = 0;
+  if (id >= UC_MIPS_REG_0 && id <= UC_MIPS_REG_31) x = uc->gpr[id - UC_MIPS_REG_0];
+  else if (id == UC_MIPS_REG_PC) x = uc->gpr[32];
+  else if (id >= 0 && id < UC_MIPS_REG_ENDING) x = uc->regs[id];
+  std::memcpy(v, &x, 4);
+  return UC_ERR_OK;
+}
+uc_err uc_reg_write(uc_engine* uc, int id, const void* v) {
+  if (id < 0 || id >= UC_MIPS_REG_ENDING) return UC_ERR_ARG;
+  if (id >= UC_MIPS_REG_0 && id <= UC_MIPS_REG_31) std::memcpy(&uc->gpr[id - UC_MIPS_REG_0], v, 4);
+  else if (id == UC_MIPS_REG_PC) std::memcpy(&uc->gpr[32], v, 4);
+  else std::memcpy(&uc->regs[id], v, 4);
+  return UC_ERR_OK;
+}
 uc_err uc_hook_add(uc_engine*, uc_hook* h, int, void*, void*, uint64_t, uint64_t, ...) { *h = 0; return UC_ERR_OK; }
 uc_err uc_hook_del(uc_engine*, uc_hook) { return UC_ERR_OK; }   // no hooks are ever installed (the browser linker keeps references the Linux --gc-sections dropped)
 // Snapshot restore replays the guest TLB installs through a short MIPS routine; the native runtime has no TLB (it hard-wires the one observed kseg2 mapping, see
@@ -71,15 +85,21 @@ size_t uc_context_size(uc_engine*) { return sizeof(uc_context); }
 uc_err uc_context_free(uc_context* c) { std::free(c); return UC_ERR_OK; }
 uc_err uc_context_save(uc_engine* uc, uc_context* c) {
   std::memset(c->blob, 0, kBlob);
-  for (int i = 1; i < 32; ++i) { uint32_t v = uc->regs[UC_MIPS_REG_0 + i]; std::memcpy(c->blob + 4 * i, &v, 4); }
-  for (auto& [id, off] : kCtxRegs) { uint32_t v = uc->regs[id]; std::memcpy(c->blob + off, &v, 4); }
+  for (int i = 1; i < 32; ++i) { uint32_t v = uc->gpr[i]; std::memcpy(c->blob + 4 * i, &v, 4); }
+  for (auto& [id, off] : kCtxRegs) {
+    uint32_t v = (id == UC_MIPS_REG_PC) ? uc->gpr[32] : uc->regs[id];
+    std::memcpy(c->blob + off, &v, 4);
+  }
   return UC_ERR_OK;
 }
 uc_err uc_context_restore(uc_engine* uc, uc_context* c) {
   { uint32_t v[3]; std::memcpy(&v[0], c->blob + 4 * 29, 4); std::memcpy(&v[1], c->blob + 4 * 31, 4); std::memcpy(&v[2], c->blob + 128, 4);
     std::fprintf(stderr, "uclite: context_restore sp=%08x ra=%08x pc=%08x\n", v[0], v[1], v[2]); }
-  for (int i = 1; i < 32; ++i) { uint32_t v; std::memcpy(&v, c->blob + 4 * i, 4); uc->regs[UC_MIPS_REG_0 + i] = v; }
-  for (auto& [id, off] : kCtxRegs) { uint32_t v; std::memcpy(&v, c->blob + off, 4); uc->regs[id] = v; }
+  for (int i = 1; i < 32; ++i) { uint32_t v; std::memcpy(&v, c->blob + 4 * i, 4); uc->gpr[i] = v; }
+  for (auto& [id, off] : kCtxRegs) {
+    uint32_t v; std::memcpy(&v, c->blob + off, 4);
+    if (id == UC_MIPS_REG_PC) uc->gpr[32] = v; else uc->regs[id] = v;
+  }
   return UC_ERR_OK;
 }
 }

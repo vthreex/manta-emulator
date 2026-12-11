@@ -104,13 +104,19 @@ class Fat32:
             entries.append(self.dir_entry('..         ', 0x10, 0 if parent_cluster == 2 else parent_cluster, 0, time.time()))
         for name in sorted(os.listdir(path), key=str.lower):
             full = os.path.join(path, name)
-            alias = short_alias(name, used)
-            st = os.stat(full)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
             if os.path.isdir(full):
+                alias = short_alias(name, used)
                 first, n = self.alloc(self.spc * SECTOR * 4)
                 entries += lfn_entries(name, alias) + [self.dir_entry(alias, 0x10, first, 0, st.st_mtime)]
                 self.build_dir(full, self_cluster, first)
                 continue
+            if not os.path.isfile(full):
+                continue
+            alias = short_alias(name, used)
             payload = open(full, 'rb').read()
             first, n = self.alloc(len(payload)) if payload else (0, 0)
             if payload:
@@ -118,10 +124,14 @@ class Fat32:
             entries += lfn_entries(name, alias) + [self.dir_entry(alias, 0x20, first, len(payload), st.st_mtime)]
         raw = b''.join(entries)
         csz = self.spc * SECTOR
-        if self_cluster == 2:
-            assert len(raw) <= csz, 'too many entries in the root directory'
-        else:
-            assert len(raw) <= 4 * csz, 'directory too large'
+        needed = max(1, (len(raw) + csz - 1) // csz)
+        cur_len = 1 if self_cluster == 2 else 4
+        if needed > cur_len:
+            tail = self_cluster
+            while self.fat[tail] != 0x0FFFFFFF:
+                tail = self.fat[tail]
+            extra_first, _ = self.alloc((needed - cur_len) * csz)
+            self.fat[tail] = extra_first
         self.write_chain(self_cluster, raw)
 
     def finish(self, root):

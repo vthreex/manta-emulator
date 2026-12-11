@@ -5,6 +5,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(UNICORN_ROOT "" CACHE PATH "Directory containing Unicorn include/ and lib/")
 find_path(UNICORN_INCLUDE unicorn/unicorn.h HINTS "${UNICORN_ROOT}/include" REQUIRED)
 find_library(UNICORN_LIBRARY NAMES unicorn unicorn.lib HINTS "${UNICORN_ROOT}/lib" REQUIRED)
+# The presenter that owns the visible TV window. Windows uses the Win32 one; Linux uses X11 with a console
+# framebuffer fallback, so a desktop session gets a real window instead of writing into /dev/fb0.
+if(WIN32)
+ set(MANTA_WINDOW_SOURCE src/ui/native_window.cpp)
+else()
+ find_package(X11)
+ if(X11_FOUND)
+  set(MANTA_WINDOW_SOURCE native/linux/native_window_x11.cpp native/linux/native_window_linux.cpp)
+ else()
+  set(MANTA_WINDOW_SOURCE native/linux/native_window_linux.cpp)   # console only
+ endif()
+endif()
 add_library(manta_core src/cpu/engine.cpp src/cpu/openrisc.cpp src/board/machine.cpp src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp src/snapshot/snapshot.cpp src/profile/sampler.cpp)
 set(EMU8051_SOURCES src/cpu/third_party/emu8051/core.c src/cpu/third_party/emu8051/opcodes.c src/cpu/third_party/emu8051/disasm.c)
 set_source_files_properties(${EMU8051_SOURCES} PROPERTIES LANGUAGE CXX)
@@ -24,7 +36,7 @@ if(MSVC)
 else()
  target_compile_options(manta_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_executable(manta src/main.cpp src/ui/native_window.cpp src/ui/frontend_host.cpp)
+add_executable(manta src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp)
 target_link_libraries(manta PRIVATE manta_core)
 if(WIN32)
  target_link_libraries(manta PRIVATE user32 gdi32 comdlg32 shell32)
@@ -42,7 +54,7 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
  file(GLOB MANTA_NATIVE_GEN "${CMAKE_SOURCE_DIR}/native/gen/*.cpp")
  set_source_files_properties(${MANTA_NATIVE_GEN} PROPERTIES COMPILE_OPTIONS "-O1;-fno-strict-aliasing;-w")
- add_executable(manta_native_full src/main.cpp src/ui/native_window.cpp src/ui/frontend_host.cpp native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp ${MANTA_NATIVE_GEN})
+ add_executable(manta_native_full src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp ${MANTA_NATIVE_GEN})
  target_include_directories(manta_native_full PRIVATE native/runtime)
  target_compile_definitions(manta_native_full PRIVATE MANTA_NATIVE_RUNNER)
  target_link_libraries(manta_native_full PRIVATE manta_core)
@@ -55,6 +67,35 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
    add_custom_command(TARGET manta_native_full POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${runtime}" $<TARGET_FILE_DIR:manta_native_full>)
   endforeach()
  endif()
+endif()
+# Linux native port: the same source set as native/linux/build.py (recompiled firmware + uclite instead of a CPU
+# emulator), built with the host compiler instead of the zig cross toolchain. This is the variant the browser build
+# runs, so it is the one comparable to the WebAssembly page. It must NOT link manta_core: that pulls in Unicorn,
+# whose uc_* symbols would collide with native/linux/uclite.cpp.
+if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
+ add_executable(manta_native_linux
+  src/main.cpp src/ui/frontend_host.cpp
+  src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp
+  src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp
+  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp
+  native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp
+  native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp
+  native/runtime/http.cpp native/runtime/html_text.cpp
+  native/linux/uclite.cpp ${MANTA_WINDOW_SOURCE}
+  ${MANTA_NATIVE_GEN})
+ target_include_directories(manta_native_linux PRIVATE src native/runtime "${UNICORN_INCLUDE}")
+ target_compile_definitions(manta_native_linux PRIVATE MANTA_NATIVE_RUNNER)
+ target_compile_options(manta_native_linux PRIVATE -w)
+ target_link_libraries(manta_native_linux PRIVATE manta_mpeg2 manta_emu8051)
+endif()
+if(X11_FOUND AND NOT WIN32)
+ # X11 presenter: Xlib only; the headers are used directly (no imported X11::X11 target needed).
+ foreach(t manta core_tests manta_native_linux)
+  if(TARGET ${t})
+   target_link_libraries(${t} PRIVATE ${X11_LIBRARIES})
+   target_include_directories(${t} PRIVATE ${X11_INCLUDE_DIR})
+  endif()
+ endforeach()
 endif()
 include(CTest)
 add_executable(core_tests tests/core_tests.cpp)

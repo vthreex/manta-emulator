@@ -1,5 +1,7 @@
-// Linux presenter for the guest display: scales the published GOP preview frame (guest pixels, neutral checker where the guest provided none) into
-// the kernel framebuffer (/dev/fb0) and turns evdev key presses into virtual-remote function names. Same contract as src/ui/native_window.cpp.
+// Linux presenter for the guest display on a bare console: scales the published GOP preview frame (guest pixels, neutral checker where the
+// guest provided none) into the kernel framebuffer (/dev/fb0) and turns evdev key presses into virtual-remote function names. Same contract as
+// src/ui/native_window.cpp. A desktop session gets the X11 presenter instead; this is the fallback when no display can be opened.
+#include "native_window_linux.hpp"
 #include "ui/native_window.hpp"
 #include <algorithm>
 #include <chrono>
@@ -69,8 +71,7 @@ int digitFor(unsigned code) {
 }
 }  // namespace
 
-void nativeWindow(const std::string&, bool smoke, std::shared_ptr<GopPreviewStore> store, const PreviewWindowOptions&) {
-  if (smoke) return;
+void nativeWindowFramebuffer(const std::string&, std::shared_ptr<GopPreviewStore> store, const PreviewWindowOptions&) {
   Fb fb;
   if (!fb.open_()) { std::cerr << "no usable /dev/fb0 (need 24/32 bpp)\n"; return; }
   std::cout << "NATIVE_WINDOW_CREATED; Linux framebuffer " << fb.w << "x" << fb.h << "x" << fb.bpp << "\n";
