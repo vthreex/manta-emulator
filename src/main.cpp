@@ -2,6 +2,9 @@
 #include "video/hdmi_modes.hpp"
 #include "ui/native_window.hpp"
 #include "ui/frontend_host.hpp"
+#ifndef MANTA_WEB
+#include "audio/audio_out.hpp"
+#endif
 #include <filesystem>
 #include "storage/sha256.hpp"
 #include <set>
@@ -34,8 +37,10 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
     // Side-core scheduling ratios: re-applied after the restore, exactly like --or1k-dispatch-divider.
-    "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider"};
-  static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test"};
+    "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
+    "--audio-wav"};
+  static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test",
+    "--exploratory-dtv-audio", "--no-audio-out"};   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
   std::string canonical;
   for (size_t i = 1; i < args.size(); ++i) {
     if(args[i]=="--exploratory-gop-indexed-preview" || args[i]=="--diagnostic-copro-boundary-stop")continue; // presentation/debugger only
@@ -51,7 +56,7 @@ static int appMain(const std::vector<std::string> &args) {
   try {
     manta::Options o;
     std::filesystem::path firmware, nvram;
-    bool headless = false, windowSmoke = false, unverifiedFirmware = false;
+    bool headless = false, windowSmoke = false, unverifiedFirmware = false, noAudioOut = false;
     manta::PreviewWindowOptions previewOptions;
     std::string previewSelftest, frontendShm;
     auto value = [&](size_t &i) {
@@ -85,6 +90,12 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryPllTuner = true;
       else if (a == "--exploratory-dtv-demod")
         o.exploratoryDtvDemod = true;
+      else if (a == "--exploratory-dtv-audio")
+        o.exploratoryDtvAudio = true;
+      else if (a == "--audio-wav")
+        o.audioWav = value(i);
+      else if (a == "--no-audio-out")
+        noAudioOut = true;
       else if (a == "--exploratory-dtv-muxes")
         o.exploratoryDtvMuxes = value(i);
       else if (a == "--exploratory-dtv-stations")o.exploratoryDtvStations=value(i);
@@ -519,6 +530,9 @@ static int appMain(const std::vector<std::string> &args) {
                "--candidate-copro-riu: connect the original multimedia CPU to board RIU models with invalid-bit tracking; no blanket-zero reads\n"
                "--diagnostic-copro-boundary-stop: debugger halt when original multimedia code reaches an unresolved hardware boundary\n"
                "--exploratory-dtv-stations 'MHz|bandwidth|FILE.ts[;...]' or off: IDEAL RF HYPOTHESIS, no OFDM/ADC/timing calibration; silicon lock/TPS fields only, never FEC software state or channels\n"
+               "--exploratory-dtv-audio: EXPLORATORY audio output (needs --exploratory-dtv-demod): the MPEG audio PID the ORIGINAL firmware routes to its audio decoder (TSP filter destination 10) is decoded by minimp3 and played on the host sound device; the audio DSP is not emulated, firmware volume/mute are not applied\n"
+               "--audio-wav FILE: write the --exploratory-dtv-audio output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"
+               "--no-audio-out: with a window, do not open the host sound device\n"
                "--candidate-tsp-packets: CANDIDATE unpaced post-FEC pin input from configured RF stations; original TSP PID/window/section DMA, no host service parser or FEC-state override\n"
                "--exploratory-vd-xram-poweron-zero: UNVERIFIED POWER-ON SRAM HYPOTHESIS; initialize private MCU XRAM once at board construction, preserve across CPU reset; no FEC/status reply override\n"
                "--exploratory-dvbt-timer-divider N: CANDIDATE guest-programmed timeout counter23F0/F2/F3/F9; explicit UNCALIBRATED cycles/count divisor1..1000000000, no read-triggered completion\n"
@@ -732,6 +746,20 @@ static int appMain(const std::vector<std::string> &args) {
     if (o.nativeCpu) { if (headless) return nativeRun(machine); }
 #endif
     if (headless) return machine.run();
+    // EXPLORATORY DTV audio (--exploratory-dtv-audio): played on the host's default sound device next to the TV window.
+#ifndef MANTA_WEB
+    manta::AudioOut audioOut;
+    if (auto* audio = machine.dtvAudio(); audio && !noAudioOut) {
+      std::string why;
+      audio->hostOutput = true; audio->paceToHost = true;
+      if (!audioOut.start([audio](int16_t* s, size_t n) { return audio->read(s, n); }, manta::MpegAudio::kOutRate, why)) {
+        audio->hostOutput = false; audio->paceToHost = false;
+        std::cerr << "EXPLORATORY DTV audio: no host sound output (" << why << "); use --audio-wav FILE to record it" << std::endl;
+      }
+    }
+#else
+    (void)noAudioOut;   // the browser page plays it (manta_audio_read)
+#endif
     // Create the native display immediately. Guest initialization may run for
     // many seconds; the OS message loop must remain responsive throughout.
     auto guest = std::async(std::launch::async, [&machine, previewStore, &o] {

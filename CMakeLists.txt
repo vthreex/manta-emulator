@@ -26,7 +26,7 @@ target_sources(manta_core PRIVATE src/cpu/vd_mcu.cpp)
 add_library(manta_mpeg2 STATIC third_party/libmpeg2/alloc.c third_party/libmpeg2/cpu_accel.c third_party/libmpeg2/cpu_state.c third_party/libmpeg2/decode.c
  third_party/libmpeg2/header.c third_party/libmpeg2/idct.c third_party/libmpeg2/motion_comp.c third_party/libmpeg2/slice.c)
 target_include_directories(manta_mpeg2 PRIVATE third_party/libmpeg2)
-target_sources(manta_core PRIVATE src/video/mpeg2_video.cpp)
+target_sources(manta_core PRIVATE src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp)   # EXPLORATORY MVD video / MAD audio output models
 target_link_libraries(manta_core PUBLIC manta_mpeg2)
 target_link_libraries(manta_core PUBLIC manta_emu8051)
 target_include_directories(manta_core PUBLIC src "${UNICORN_INCLUDE}")
@@ -36,10 +36,11 @@ if(MSVC)
 else()
  target_compile_options(manta_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_executable(manta src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp)
+add_executable(manta src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp src/audio/audio_out.cpp)
+target_link_libraries(manta PRIVATE ${CMAKE_DL_LIBS})   # ALSA is opened at run time (src/audio/audio_out.cpp); empty on Windows
 target_link_libraries(manta PRIVATE manta_core)
 if(WIN32)
- target_link_libraries(manta PRIVATE user32 gdi32 comdlg32 shell32)
+ target_link_libraries(manta PRIVATE user32 gdi32 comdlg32 shell32 winmm)
  if(MINGW)
   target_link_options(manta PRIVATE -static-libgcc -static-libstdc++)
  endif()
@@ -54,12 +55,12 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
  file(GLOB MANTA_NATIVE_GEN "${CMAKE_SOURCE_DIR}/native/gen/*.cpp")
  set_source_files_properties(${MANTA_NATIVE_GEN} PROPERTIES COMPILE_OPTIONS "-O1;-fno-strict-aliasing;-w")
- add_executable(manta_native_full src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp ${MANTA_NATIVE_GEN})
+ add_executable(manta_native_full src/main.cpp ${MANTA_WINDOW_SOURCE} src/ui/frontend_host.cpp src/audio/audio_out.cpp native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp ${MANTA_NATIVE_GEN})
  target_include_directories(manta_native_full PRIVATE native/runtime)
  target_compile_definitions(manta_native_full PRIVATE MANTA_NATIVE_RUNNER)
- target_link_libraries(manta_native_full PRIVATE manta_core)
+ target_link_libraries(manta_native_full PRIVATE manta_core ${CMAKE_DL_LIBS})
  if(WIN32)
-  target_link_libraries(manta_native_full PRIVATE user32 gdi32 comdlg32 shell32)
+  target_link_libraries(manta_native_full PRIVATE user32 gdi32 comdlg32 shell32 winmm)
   if(MINGW)
    target_link_options(manta_native_full PRIVATE -static-libgcc -static-libstdc++)
   endif()
@@ -77,7 +78,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
   src/main.cpp src/ui/frontend_host.cpp
   src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp
   src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp
-  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp
+  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/audio_out.cpp
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp
   native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp
   native/runtime/http.cpp native/runtime/html_text.cpp
@@ -86,7 +87,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
  target_include_directories(manta_native_linux PRIVATE src native/runtime "${UNICORN_INCLUDE}")
  target_compile_definitions(manta_native_linux PRIVATE MANTA_NATIVE_RUNNER)
  target_compile_options(manta_native_linux PRIVATE -w)
- target_link_libraries(manta_native_linux PRIVATE manta_mpeg2 manta_emu8051)
+ target_link_libraries(manta_native_linux PRIVATE manta_mpeg2 manta_emu8051 ${CMAKE_DL_LIBS})
 endif()
 if(X11_FOUND AND NOT WIN32)
  # X11 presenter: Xlib only; the headers are used directly (no imported X11::X11 target needed).

@@ -41,6 +41,27 @@ static std::string hex(uint64_t n) {
   appendHex(s, n);
   return s;
 }
+// 16-bit stereo 48 kHz WAV of the EXPLORATORY DTV audio output. The header sizes are rewritten after every block, so a run that is
+// stopped at any point still leaves a valid file.
+struct Msd309Machine::WavOut {
+  std::ofstream f; uint32_t bytes = 0;
+  explicit WavOut(const std::string& path) : f(path, std::ios::binary | std::ios::trunc) {
+    if (!f) throw std::runtime_error("cannot write --audio-wav file " + path);
+    header();
+  }
+  void put32(uint32_t v) { const char b[4] = {char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; f.write(b, 4); }
+  void put16(uint16_t v) { const char b[2] = {char(v), char(v >> 8)}; f.write(b, 2); }
+  void header() {
+    f.seekp(0); f.write("RIFF", 4); put32(36 + bytes); f.write("WAVEfmt ", 8); put32(16); put16(1); put16(2); put32(MpegAudio::kOutRate);
+    put32(MpegAudio::kOutRate * 4); put16(4); put16(16); f.write("data", 4); put32(bytes);
+  }
+  void write(const int16_t* s, size_t frames) {
+    f.seekp(44 + std::streamoff(bytes));
+    for (size_t i = 0; i < frames * 2; ++i) put16(uint16_t(s[i]));   // little-endian on every host
+    bytes += uint32_t(frames * 4); header(); f.flush();
+  }
+};
+Msd309Machine::~Msd309Machine() = default;
 Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options_(o), virtualTime_(o.exploratoryCpi) {
   if((!o.opaqueReadPolicy.empty() && (!o.symbolicInit || !o.deferDiagnosticReads)) ||
      (o.opaqueReadPolicy.empty() && o.opaquePolicyWaitMs) || o.opaquePolicyWaitMs>300000)
@@ -65,6 +86,12 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   if (o.exploratoryDtvDemod) { riu_.irqModel = true; if (!riu_.fiqChanged) riu_.fiqChanged = [this] { updateIrqLines(); }; }
   if (o.exploratoryDtvDemod) { dtvVideo_ = std::make_unique<Mpeg2Video>();   // EXPLORATORY MVD output model fed by the same TS input as the TSP
     riu_.tspTransport.arrivalObserver = [this](std::span<const uint8_t> ts) { onDtvPacket(ts); }; }
+  if (o.exploratoryDtvAudio) {   // EXPLORATORY MAD output model: decodes the PID the firmware routes to its audio decoder (the audio DSP is not emulated)
+    if (!o.exploratoryDtvDemod) throw std::runtime_error("--exploratory-dtv-audio needs --exploratory-dtv-demod");
+    dtvAudio_ = std::make_unique<MpegAudio>();
+    dtvAudio_->hostOutput = false;   // a host backend (desktop window, browser page) turns this on when it starts reading
+    if (!o.audioWav.empty()) { wav_ = std::make_unique<WavOut>(o.audioWav); dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); }; }
+  } else if (!o.audioWav.empty()) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio");
   if (!o.exploratoryAtvStations.empty()) setAtvStations(o.exploratoryAtvStations);
   if (!o.exploratoryDtvMuxes.empty()) setDtvMuxes(o.exploratoryDtvMuxes);
   riu_.candidateMiu = o.candidateMiu;
@@ -2853,7 +2880,7 @@ void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
   if (!dtvVideo_ || ts.size() != 188) return;
   const uint32_t pid = uint32_t(ts[1] & 31) << 8 | ts[2];
   static const bool log = std::getenv("MANTA_TSP_FILTER_LOG") != nullptr;
-  bool video = false;
+  bool video = false, audio = false;
   for (unsigned i = 0; i < 48; ++i) {
     const auto w = riu_.tspTransport.regRead(0x210000 + 4 * i);
     if ((w.known & 0x1fff) != 0x1fff || (w.value & 0x1fff) != pid) continue;
@@ -2862,6 +2889,19 @@ void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
     // Destination field bits 23:22, read from the firmware's own filter words: 01 for the PMT video PID, 10 for the audio PID,
     // 00 for PCR/idle slots; bit 21 = section output. Only "01" (video) reaches this decoder model.
     if ((w.known & 0x00e00000) == 0x00e00000 && ((w.value >> 21) & 7) == 2) video = true;
+    if ((w.known & 0x00e00000) == 0x00e00000 && ((w.value >> 21) & 7) == 4) audio = true;   // "10": the audio decoder
+  }
+  if (dtvAudio_) {
+    if (audio) {
+      if (pid != dtvAudioPid_) { dtvAudio_->reset(); dtvAudioPid_ = pid; }
+      dtvAudio_->feedPacket(ts);
+    }
+    dtvAudio_->advance(virtualTime_.cycles(dispatches_));   // release the PCM that is due on the virtual clock
+    if (dtvAudio_->frames() && dtvAudio_->describe() != dtvAudioFormat_) {
+      dtvAudioFormat_ = dtvAudio_->describe();
+      std::fprintf(stderr, "EXPLORATORY DTV audio: PID %04x routed to the audio decoder by the firmware, decoded by minimp3: %s (firmware volume/mute not applied)\n",
+                   unsigned(dtvAudioPid_), dtvAudioFormat_.c_str());
+    }
   }
   if (!video) return;
   if (pid != dtvVideoPid_) { dtvVideo_->reset(); dtvVideoPid_ = pid; }
@@ -3440,6 +3480,11 @@ std::string Msd309Machine::summary() const {
     << ",\n  \"candidate_uart\": " << (options_.candidateUart ? "true" : "false")
     << [&]{ if (!dtvVideo_) return std::string(); return ",\n  \"dtv_video\": {\"pid\": " + std::to_string(dtvVideoPid_) + ", \"pictures\": " + std::to_string(dtvVideo_->pictures()) +
         ", \"errors\": " + std::to_string(dtvVideo_->errors()) + ", \"dropped_packets\": " + std::to_string(dtvVideo_->droppedPackets()) + ", \"queued_packets\": " + std::to_string(dtvVideo_->queued()) +", \"width\": " + std::to_string(dtvVideo_->width()) + ", \"height\": " + std::to_string(dtvVideo_->height()) + "}"; }()
+    << [&]{ if (!dtvAudio_) return std::string(); const auto& a = *dtvAudio_;
+        return ",\n  \"dtv_audio\": {\"exploratory\": true, \"pid\": " + std::to_string(dtvAudioPid_) + ", \"format\": \"" + a.describe() + "\", \"frames\": " + std::to_string(a.frames()) +
+        ", \"errors\": " + std::to_string(a.errors()) + ", \"dropped_packets\": " + std::to_string(a.droppedPackets()) + ", \"queued_packets\": " + std::to_string(a.queued()) +
+        ", \"samples_out\": " + std::to_string(a.samplesOut()) + ", \"gaps\": " + std::to_string(a.gaps()) + ", \"host_overruns\": " + std::to_string(a.hostOverruns()) +
+        ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": false}"; }()
     << [&]{ std::string o; if (const char* e = std::getenv("MANTA_RAM_DUMP")) {   // diagnostic: "ADDR+LEN,..." guest RAM bytes in the summary
         std::string spec = e; size_t at = 0; o = ",\n  \"ram_dump\": {";
         while (at < spec.size()) { size_t c = spec.find(',', at); if (c == std::string::npos) c = spec.size(); auto item = spec.substr(at, c - at); at = c + 1;
