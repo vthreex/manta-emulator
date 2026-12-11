@@ -85,3 +85,15 @@ Not modelled: the decoder RISC, PTS/PCR timing, audio (the "audio decoding" stat
 Example: configs/dtv/example-mux.json with example-clip.ts (6 s Mandelbrot zoom, MPEG-2 1 Mbit/s); the live page's DTV tab takes a .ts clip.
 Snapshots: the TS file, the packet period and the TSP divider are not part of the configuration fingerprint; a different TS file
 restarts the input at its first packet.
+
+## 2026-12-11: DTV sound (EXPLORATORY MAD output model)
+`--exploratory-dtv-audio` (needs `--exploratory-dtv-demod`): `src/audio/mpeg_audio.*` takes every TS packet whose PID the ORIGINAL firmware has
+programmed into a TSP PID filter slot with destination bits 23:21 = `100` (audio decoder; observed after selecting DTV from the site save state:
+slot 29 `a49f8101` = PID 0x101, next to slot 30 `a45f8100` = video PID 0x100, `MANTA_TSP_FILTER_LOG=1`), reassembles PES (stream id 0xC0..0xDF)
+and decodes MPEG-1/2 Layer I/II/III with minimp3 (third_party/minimp3, CC0). PCM is released on the virtual 312 MHz clock, resampled to 48 kHz
+stereo, and goes to the host sound device (desktop window), the page (browser, `manta_audio_read`) and/or `--audio-wav FILE`. Not modelled: the
+audio DSP itself, firmware volume/mute/sound mode/AVL, PTS/PCR sync. The model answers nothing to the guest (fingerprint-neutral output option).
+Input policy as for video: a full queue (384 packets, ~3 s at 192 kbit/s) refuses input and resumes at the next PES start once half has played.
+The example clip (configs/dtv/example-clip.ts, site/live/files/dtv-clip.ts) had a silent MP2 track; it now carries an original 6 s synthesized
+arpeggio (MP2 128 kbit/s, video packets unchanged) and example-mux.ts / site dtv.ts were rebuilt with tools/make_dtv_ts.py.
+

@@ -28,14 +28,16 @@ Older status pages and session logs live in [history/](history/).
 | ATV teletext | partly | exploratory VBI feed, real decoder | Written by another model and not reviewed ([atv-teletext-model](atv-teletext-model.md)) |
 | DTV: lock, scan, channel names, now/next EPG, clock | works | real firmware + exploratory demod/TS input | [dtv-demod-model](dtv-demod-model.md) |
 | DTV video | works | real routing + exploratory MPEG-2 decode (`libmpeg2`) | Firmware PID filter selects stream; displayed at stream frame rate; black until first picture |
-| Sound (any source) | missing | audio DSP not emulated | For free DTV channels the model answers "audio decoding" so firmware does not show NO SIGNAL |
+| Sound: DTV | works | real routing + exploratory MP2 decode (`--exploratory-dtv-audio`, minimp3) | The audio PID the firmware routes to its audio decoder (TSP filter destination `10`) is decoded on the host and played (desktop: waveOut/ALSA; browser: Web Audio behind the page's Sound button) or written with `--audio-wav`. Audio DSP still not emulated: firmware volume/mute/sound mode are **not** applied. Like the video, the aerial delivers the looping clip faster than real time, so sound plays in runs with occasional jumps. Verified 2026-12-11: native (782 MP2 frames, 0 errors, [evidence/dtv-audio](../evidence/dtv-audio/)) and headless Chromium (live page, ~26 s of sound scheduled in 30 s) |
+| Sound: ATV / HDMI / USB / other sources | missing | audio DSP not emulated | For free DTV channels the model answers "audio decoding" so firmware does not show NO SIGNAL |
 | AV / SCART / S-Video / YPbPr / VGA inputs | missing | no signal models | Show NO SIGNAL |
 | POWER / standby | unknown | not re-tested since 2026-10-20 | Last run stopped at an unmodelled PM register |
 | REC / timeshift | missing | not tried | |
 | GE stretch filter, alpha, dither | partly | exploratory | Pixels not verified against a real set |
 
 ### Browser build (`site/`)
-`site/live/` runs the recompiled MStar engine as WebAssembly from a save state with tabbed inputs (USB, HDMI, Antenna, DTV). Native desktop speed on DTV was measured at ~23 M instructions/s (2026-11-12); browser ~half that. Not re-tested in this session.
+`site/live/` runs the recompiled MStar engine as WebAssembly from a save state with tabbed inputs (USB, HDMI, Antenna, DTV). Native desktop speed on DTV was measured at ~23 M instructions/s (2026-11-12); browser ~half that.
+Rebuilt 2026-12-11 from current master (fast-MMIO, fast poll-loop runtime) with Emscripten 7.0.5 on Linux, plus DTV sound: same node test from the site save state, NO SIGNAL idle 22 -> 35 M/s, DTV playback ~21 s -> ~16 s for the same 400 M dispatches; headless Chromium NO SIGNAL 23 -> ~29 M/s. Note: remote keys clicked in *headless* Chromium did not reach the firmware with either the old or the new build (looks like a test-harness limitation; check by hand in a real browser).
 
 ### Blaupunkt TP.MSD309.BP85 (OKbin)
 An exploratory board preset exists in `frontend/emulator_session.py` (`work/checkpoints/okbin-nosignal.snap`, ADC keypad + IR SOURCE). Uncommitted changes in `src/`, `frontend/`, `configs/input/okbin-ir-keymap.tsv`, and `evidence/blaupunkt/` exist in the working tree from parallel work and were **not verified** in this session.
