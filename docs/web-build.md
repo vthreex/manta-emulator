@@ -26,6 +26,12 @@ Sound: with `--exploratory-dtv-audio` in the profile the worker drains `manta_au
 `{type:'audio'}` to the page while the page's Sound button is on; the page schedules the blocks with Web Audio. While sound flows the worker keeps
 the emulator at most ~0.35 s ahead of the wall clock; when it is slower than real time the page plays silence in the gaps.
 
+DTV tab, own content: a picture, a video (anything ffmpeg reads: mp4, webm, mov…) and/or a sound file are converted in the browser to the clip format
+the DTV input expects (MPEG-2 720x576@25 ~1.2 Mbit/s + MP2 128 kbit/s in MPEG-TS, PIDs 0x100/0x101, at most 60 s; a picture alone lasts 10 s, a
+picture with sound lasts as long as the sound) by `site/live/dtvconvert.js`, a worker running ffmpeg.wasm (`@ffmpeg/core` 0.12.10, single-thread,
+loaded from jsDelivr on first use, ~32 MB). Host-side preparation of the aerial content only; nothing is uploaded. Checked 2026-12-11 in headless
+Chromium (PNG + MP3: 4.5 s, H.264/AAC MP4: 3 s) and end to end on the native build (firmware shows the picture, DTV audio decodes, 0 errors).
+
 Single-threaded on purpose: GitHub Pages cannot send the COOP/COEP headers that wasm threads need. The page runs the module in a Web Worker
 (`site/live/worker.js`) in 25 ms slices and posts new frames to the page. C++ exceptions are native wasm exceptions (`-fwasm-exceptions`).
 
