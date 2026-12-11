@@ -20,7 +20,7 @@ obj = os.path.join(out, "obj"); os.makedirs(obj, exist_ok=True)
 S = lambda *p: os.path.join(repo, *p)
 sources = [S("src/main.cpp"), S("src/cpu/engine.cpp"), S("src/cpu/openrisc.cpp"), S("src/cpu/vd_mcu.cpp"), S("src/board/machine.cpp"), S("src/peripherals/riu.cpp"),
            S("src/peripherals/gpio_i2c.cpp"), S("src/storage/flash.cpp"), S("src/storage/sha256.cpp"), S("src/snapshot/snapshot.cpp"), S("src/profile/sampler.cpp"),
-           S("src/ui/frontend_host.cpp"), S("src/video/mpeg2_video.cpp"),
+           S("src/ui/frontend_host.cpp"), S("src/video/mpeg2_video.cpp"), S("src/audio/mpeg_audio.cpp"),
            S("src/cpu/third_party/emu8051/core.c"), S("src/cpu/third_party/emu8051/opcodes.c"), S("src/cpu/third_party/emu8051/disasm.c"),
            S("native/runtime/runtime.cpp"), S("native/runtime/native_runner.cpp"), S("native/runtime/pages.cpp"), S("native/runtime/page_osk.cpp"), S("native/runtime/page_net.cpp"),
            S("native/runtime/page_browser.cpp"), S("native/runtime/http.cpp"), S("native/runtime/html_text.cpp"), S("native/linux/uclite.cpp"), S("native/web/native_window_web.cpp")]
@@ -47,7 +47,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or
         objs.append(o)
         if err: failed = True; print("FAILED", o); print(err[-3000:])
 if failed: sys.exit(1)
-exports = ["_main", "_manta_step", "_manta_key", "_manta_dispatches", "_manta_frame_update", "_manta_frame_rgba", "_manta_frame_width", "_manta_frame_height", "_manta_save_flash", "_malloc", "_free"]
+exports = ["_main", "_manta_step", "_manta_key", "_manta_dispatches", "_manta_frame_update", "_manta_frame_rgba", "_manta_frame_width", "_manta_frame_height", "_manta_save_flash", "_manta_audio_read", "_manta_audio_rate", "_malloc", "_free"]
 link = [emxx, "-o", os.path.join(out, "manta.js")] + objs + ["-fwasm-exceptions", "-O2",
         "-sMODULARIZE=1", "-sEXPORT_NAME=MantaModule", "-sINVOKE_RUN=0", "-sEXIT_RUNTIME=0", "-sENVIRONMENT=web,worker,node",
         "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=536870912", "-sMAXIMUM_MEMORY=4294967296", "-sSTACK_SIZE=8388608",

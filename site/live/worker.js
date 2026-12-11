@@ -1,7 +1,7 @@
 // Runs the browser build of the emulator (manta.js / manta.wasm: the original MStar firmware, statically recompiled, plus the machine model) in a worker
-// so the page stays responsive. Messages in: {type:'start', base, cold, overlay}, {type:'key', fn}, {type:'pause', on}, {type:'reboot-request'}, {type:'usb', image} (a FAT32 disk image built
+// so the page stays responsive. Messages in: {type:'start', base, cold, overlay}, {type:'key', fn}, {type:'pause', on}, {type:'sound', on}, {type:'reboot-request'}, {type:'usb', image} (a FAT32 disk image built
 // by the page from the visitor's files: written to the in-memory file system and hot-plugged as the EXPLORATORY virtual pendrive).
-// Out: progress, log, ready, frame, stats (heartbeat), rebooting {why, sectors}, crashed {message} (machine stop, wasm trap or uncaught error), error (start failed).
+// Out: progress, log, ready, frame, audio {pcm: 48 kHz stereo int16}, stats (heartbeat), rebooting {why, sectors}, crashed {message} (machine stop, wasm trap or uncaught error), error (start failed).
 let M = null, usbUnlink = 0, paused = false, lastSeq = 0, stopped = false, lastReason = '', lastNative = '';
 const post = (m, t) => self.postMessage(m, t || []);
 const crashed = msg => { if (stopped) return; stopped = true; post({ type: 'crashed', message: msg }); };
@@ -32,13 +32,38 @@ function key(fn) {
   M.stringToUTF8(fn, p, n); M._manta_key(p); M._free(p);
 }
 
+// EXPLORATORY DTV audio (--exploratory-dtv-audio): the decoded sound of the audio PID the firmware routes to its audio decoder, 48 kHz stereo
+// int16, posted to the page as {type:'audio', pcm} while the page has sound on. While sound flows the worker holds the emulator to the
+// sound's real-time pace (at most ~0.35 s ahead of the wall clock); when the emulator is slower the page plays silence in the gaps.
+let soundOn = false, aBuf = 0, aSent = 0, aT0 = 0, aLast = 0;
+const A_MAX = 9600;
+function audioPump() {
+  if (!M._manta_audio_read) return;
+  if (!aBuf) aBuf = M._malloc(A_MAX * 4);
+  const now = performance.now();
+  for (;;) {
+    const n = M._manta_audio_read(aBuf, A_MAX);
+    if (!n) break;
+    if (soundOn) {
+      if (now - aLast > 500) { aT0 = now; aSent = 0; }   // sound (re)starts: new pacing timeline
+      aLast = now; aSent += n;
+      const pcm = M.HEAPU8.slice(aBuf, aBuf + n * 4).buffer;
+      post({ type: 'audio', pcm }, [pcm]);
+    }
+    if (n < A_MAX) break;
+  }
+}
+const audioAhead = () => soundOn && performance.now() - aLast < 500 ? aSent / 48 - (performance.now() - aT0) : -1;   // ms of sound ahead of the wall clock
+
 function loop() {
   if (!M || stopped) return;
+  if (audioAhead() > 350) { setTimeout(loop, 5); return; }
   if (paused) { post({ type: 'stats', dispatches: M._manta_dispatches(), slice: 0, ms: 0 }); setTimeout(loop, 50); return; }
   let r = 0;
   try {
     const t0 = performance.now(), d0 = M._manta_dispatches();
-    while (r === 0 && performance.now() - t0 < 25) r = M._manta_step(500000);
+    while (r === 0 && performance.now() - t0 < 25 && audioAhead() < 350) r = M._manta_step(500000);
+    audioPump();
     const seq = M._manta_frame_update();
     if (seq && seq !== lastSeq) {
       lastSeq = seq;
@@ -75,7 +100,7 @@ function reboot(why) {
     if (sectors > 0) overlay = M.FS.readFile('/data/nvram.cow').slice();
   } catch (err) { post({ type: 'log', s: 'flash overlay not saved: ' + (err && err.message || err) }); }
   post({ type: 'rebooting', why, sectors });
-  M = null; lastSeq = 0; lastReason = ''; lastNative = ''; usbUnlink = 0;
+  M = null; lastSeq = 0; lastReason = ''; lastNative = ''; usbUnlink = 0; aBuf = 0;
   setTimeout(() => boot({ cold: true, overlay }), 0);
 }
 
@@ -122,6 +147,7 @@ self.onmessage = async e => {
   const m = e.data;
   if (m.type === 'key') { key(m.fn); return; }
   if (m.type === 'pause') { paused = !!m.on; return; }
+  if (m.type === 'sound') { soundOn = !!m.on; aLast = 0; return; }
   if (m.type === 'usb') {
     if (!M || stopped) return;
     try { M.FS.mkdirTree('/data'); M.FS.writeFile('/data/usb.img', new Uint8Array(m.image)); key('usb-insert=/data/usb.img'); usbUnlink = 4; }

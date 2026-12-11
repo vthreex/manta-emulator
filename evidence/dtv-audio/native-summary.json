@@ -1,0 +1,27 @@
+{
+ "run": "manta_native_linux, site/live/state.snap + SOURCE,UP x5,OK (DTV), 600M dispatches, --exploratory-dtv-audio --audio-wav",
+ "reason": "instruction budget exhausted",
+ "dtv_video": {
+  "pid": 256,
+  "pictures": 479,
+  "errors": 0,
+  "dropped_packets": 203755,
+  "queued_packets": 1611,
+  "width": 720,
+  "height": 576
+ },
+ "dtv_audio": {
+  "exploratory": true,
+  "pid": 257,
+  "format": "MPEG-1 Layer II, 48000 Hz, stereo, 128 kbit/s",
+  "frames": 782,
+  "errors": 0,
+  "dropped_packets": 22780,
+  "queued_packets": 350,
+  "samples_out": 900864,
+  "gaps": 0,
+  "host_overruns": 0,
+  "wav": "/tmp/run/a1.wav",
+  "firmware_volume_applied": false
+ }
+}

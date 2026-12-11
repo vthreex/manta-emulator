@@ -4,6 +4,7 @@
 // page 17 (the channel-number banner) while a page is open and gives it back when the last page is closed; the original page-select, page-open, window-paint,
 // text-render, focus and show code does all drawing. Key events never reach the firmware while a page is open: the remote filter consumes them.
 #pragma once
+#include <cstdlib>
 #include "rt.hpp"
 #include <atomic>
 #include <cstdint>

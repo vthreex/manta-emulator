@@ -422,6 +422,7 @@ uint64_t webSeq = 0;
 void webStart(Msd309Machine& machine) {
   web = new WebSession(machine);
   web->pc = nativeTakeover(web->a, web->c, web->bus, web->runner, web->hooks);
+  if (auto* audio = machine.dtvAudio()) audio->hostOutput = true;   // the page plays it (manta_audio_read); no blocking pace: one thread
 }
 extern "C" {
 // Runs about n more guest instructions. 0 = running, 1 = the guest stopped (budget, fatal or a machine stop), -1 = no session.
@@ -470,6 +471,14 @@ EMSCRIPTEN_KEEPALIVE double manta_frame_update() {
 EMSCRIPTEN_KEEPALIVE uint8_t* manta_frame_rgba() { return webRgba.data(); }
 EMSCRIPTEN_KEEPALIVE int manta_frame_width() { return int(webW); }
 EMSCRIPTEN_KEEPALIVE int manta_frame_height() { return int(webH); }
+// EXPLORATORY DTV audio (--exploratory-dtv-audio, src/audio/mpeg_audio.hpp): takes up to `frames` 48 kHz stereo int16 frames into dst.
+// Returns the number taken (0 without the model or without decoded sound). The page schedules them with Web Audio.
+EMSCRIPTEN_KEEPALIVE int manta_audio_read(int16_t* dst, int frames) {
+  if (!web || frames <= 0) return 0;
+  auto* audio = web->a.m.dtvAudio();
+  return audio ? int(audio->read(dst, size_t(frames))) : 0;
+}
+EMSCRIPTEN_KEEPALIVE int manta_audio_rate() { return web && web->a.m.dtvAudio() ? int(MpegAudio::kOutRate) : 0; }
 // Writes the flash overlay (every sector the firmware programmed, e.g. by a USB update) for a cold boot of the same flash (--nvram).
 // Returns the number of modified 4 KiB sectors, or -1 without a session.
 EMSCRIPTEN_KEEPALIVE int manta_save_flash(const char* path) {

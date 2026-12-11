@@ -108,7 +108,7 @@ def binary_capabilities(exe_path):
             '--exploratory-provenance-extensions', '--load-state-allow-extra-options',
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
-            '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane',
+            '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -420,6 +420,8 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
     if '--exploratory-dtv-demod' in caps and '--exploratory-dtv-demod' not in args:
         args += ['--exploratory-dtv-demod', '--exploratory-dtv-stations', '682|8|' + (PKG / 'configs' / 'dtv' / 'example-mux.ts').as_posix(),
                  '--candidate-tsp-packets', '--exploratory-tsp-packet-cycles', '60000']
+        if '--exploratory-dtv-audio' in caps and '--exploratory-dtv-audio' not in args:
+            args.append('--exploratory-dtv-audio')   # EXPLORATORY: the firmware-routed DTV audio PID, decoded on the host (src/audio/mpeg_audio.hpp)
         if '--exploratory-provenance-extensions' in caps and '--exploratory-provenance-extensions' not in args:
             args.append('--exploratory-provenance-extensions')
         use_real_copro = st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps

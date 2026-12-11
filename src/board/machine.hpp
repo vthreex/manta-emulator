@@ -1,5 +1,6 @@
 #pragma once
 #include "video/mpeg2_video.hpp"
+#include "audio/mpeg_audio.hpp"
 #include "video/input_picture.hpp"
 #include <chrono>
 #include <functional>
@@ -109,6 +110,8 @@ struct Options {
   std::optional<std::array<uint16_t,7>> exploratoryInputTiming;   // EXPLORATORY: HPERIOD,VTOTAL,SYNC[,VSTART,HSTART,VEND,HEND] for the scaler IP1 mode detector (main window)
   bool exploratoryPllTuner = false;
   bool exploratoryDtvDemod = false;
+  bool exploratoryDtvAudio = false;    // EXPLORATORY: decode the MPEG audio PID the firmware routes to its audio decoder (src/audio/mpeg_audio.hpp); output only
+  std::string audioWav;                // output: write the EXPLORATORY DTV audio (48 kHz stereo) to this WAV file
   std::string exploratoryDtvMuxes;     // EXPLORATORY: MHZ[|services],... (docs/dtv-demod-model.md)    // EXPLORATORY: DVB-T demodulator mailbox responder (docs/dtv-demod-model.md)
   std::string exploratoryAtvStations;   // EXPLORATORY: MHZ[=PICTURE.bmp][@LEVEL],... (docs/atv-tuner-model.md)    // EXPLORATORY: PLL tuner slave at 0xC0 on the tuner I2C bus (docs/atv-tuner-model.md)
   std::string exploratoryDtvStations; // ideal RF observations from MHz|bandwidth|FILE.ts; native TSP packet path remains separate
@@ -263,6 +266,8 @@ class Msd309Machine {
   void mvdTick();                 // EXPLORATORY MVD "frame shown" interrupt while a DTV multiplex plays
   std::unique_ptr<Mpeg2Video> dtvVideo_; mutable uint64_t dtvVideoShown_ = 0; uint32_t dtvVideoPid_ = 0x1fff;   // EXPLORATORY MVD output model (src/video/mpeg2_video.hpp)
   void onDtvPacket(std::span<const uint8_t> ts);
+  std::unique_ptr<MpegAudio> dtvAudio_; uint32_t dtvAudioPid_ = 0x1fff; std::string dtvAudioFormat_;   // EXPLORATORY MAD output model (src/audio/mpeg_audio.hpp)
+  struct WavOut; std::unique_ptr<WavOut> wav_;
   bool mvdPlaying_ = false; uint64_t mvdNextFrame_ = 0; uint16_t mvdStatus_ = 0; uint64_t mvdFrames_ = 0;             // EXPLORATORY DVB-T demodulator mailbox (docs/dtv-demod-model.md)
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)
   uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0, vbiSlot_ = 0;   // EXPLORATORY: video of the generated input signal
@@ -416,6 +421,8 @@ private:
 
 public:
   Msd309Machine(Flash flash, Options options);
+  ~Msd309Machine();
+  MpegAudio* dtvAudio() { return dtvAudio_.get(); }   // EXPLORATORY DTV audio output (null unless --exploratory-dtv-audio); host backends read() from it
   int run();
   std::string summary() const;
   void exportGopFrames() const;

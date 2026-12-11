@@ -18,6 +18,14 @@ python native/web/build.py            # Emscripten SDK in work/dl/emsdk; output 
 python native/web/make_site_config.py work/web work/checkpoints/atv-boot.snap   # fills site/live/
 node native/web/node_test.mjs work/web ARGS.json SNAPSHOT FIRMWARE OUTPREFIX     # headless check (speed, MENU frame)
 ```
+Linux (2026-12-11): the Emscripten SDK binaries (`wasm-binaries.tar.xz` of a release, here 7.0.5) unpacked as `work/dl/emsdk/upstream` with a
+`work/dl/emsdk/.emscripten` (LLVM_ROOT, BINARYEN_ROOT, NODE_JS) work with the same `build.py`; `native/gen` comes from `tools/firmware_extract.py`
++ `native/tools/mips_recomp.py` + `native/tools/gen_boot.py`, and the Unicorn headers from `third_party/unicorn-2.1.4-manta-source.zip` (`include/`).
+
+Sound: with `--exploratory-dtv-audio` in the profile the worker drains `manta_audio_read` (48 kHz stereo int16) after every slice and posts
+`{type:'audio'}` to the page while the page's Sound button is on; the page schedules the blocks with Web Audio. While sound flows the worker keeps
+the emulator at most ~0.35 s ahead of the wall clock; when it is slower than real time the page plays silence in the gaps.
+
 Single-threaded on purpose: GitHub Pages cannot send the COOP/COEP headers that wasm threads need. The page runs the module in a Web Worker
 (`site/live/worker.js`) in 25 ms slices and posts new frames to the page. C++ exceptions are native wasm exceptions (`-fwasm-exceptions`).
 
