@@ -1319,6 +1319,33 @@ void mcuPackedDataTests(){
     require(mask?boundary.empty():!boundary.empty(),"only a masked independent decision may follow an opaque direct-to-register copy");
   }
 }
+void mcuIndependentCounterTests(){
+  for(bool symbolic:{false,true})for(uint8_t poison:{uint8_t(0),uint8_t(255)})for(uint8_t counter:{0x20,0x82,0x83,0xf0}){
+    manta::VdMcuProgram p;p.write(0,1);p.write(1,0);p.write(5,0x51);p.write(8,0);p.write(9,0);
+    // Unknown data waits in ACC while a known local counter counts down, as in
+    // original floating-point conversion036A..0376. Only the later JZ uses ACC.
+    for(auto b:std::vector<uint8_t>{0x90,0x22,0x22,0xe0,0x75,counter,2,0xd5,counter,0xfd,
+      0x90,0x33,0x33,0xf0,0x60,0,0x80,0xfe})p.write(0x18,b);
+    manta::VdMcuCpu cpu;cpu.symbolicCodeTables=symbolic;unsigned writes=0;
+    cpu.busRead=[&](uint16_t a)->std::optional<manta::VdByte>{return manta::VdByte{poison,0,a};};
+    cpu.busWrite=[&](uint16_t a,manta::VdByte v){
+      require(a==0x3333 && v.value==poison && v.known==0 && v.origin==0x2222,
+        "known counter loop preserves every unknown accumulator bit and its origin");++writes;return true;};
+    cpu.resetProgram(p);std::string stop;
+    try{for(unsigned ticks=0;ticks<200;++ticks)cpu.step();}catch(const manta::VdHardwareBoundary& e){stop=e.what();}
+    require(writes==1 && cpu.pc()==14 && !stop.empty(),
+      "DJNZ known B may execute with opaque ACC; the later data-dependent branch still stops");
+  }
+  {
+    manta::VdMcuProgram p;p.write(0,1);p.write(1,0);p.write(5,0x51);p.write(8,0);p.write(9,0);
+    for(auto b:std::vector<uint8_t>{0x90,0x22,0x22,0xe0,0xf5,0xf0,0xe4,0xd5,0xf0,0xfd})p.write(0x18,b);
+    manta::VdMcuCpu cpu;cpu.symbolicCodeTables=true;
+    cpu.busRead=[](uint16_t a)->std::optional<manta::VdByte>{return manta::VdByte{2,0,a};};
+    cpu.resetProgram(p);std::string stop;
+    try{for(unsigned ticks=0;ticks<100;++ticks)cpu.step();}catch(const manta::VdHardwareBoundary& e){stop=e.what();}
+    require(cpu.pc()==7 && !stop.empty(),"an unknown B counter never supplies a DJNZ branch outcome");
+  }
+}
 void dvbtRfTests(){
   manta::DvbtRf::Station s;s.mhz=682;s.bandwidthMHz=8;s.transport.assign(188,255);s.transport[0]=0x47;s.transport[1]=0x1f;s.transport[2]=0xff;s.transport[3]=0x10;
   manta::DvbtRf::validate(s);auto bad=s;bad.transport[0]=0;
@@ -3391,6 +3418,7 @@ int main() {
     geStretchRequestTests();
     vbiSlotTests();
     mcuPackedDataTests();
+    mcuIndependentCounterTests();
     dvbtRfTests();
     coproValidityTests();
     htotalBranchJoinTests();

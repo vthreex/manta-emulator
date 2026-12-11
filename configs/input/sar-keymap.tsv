@@ -1,14 +1,18 @@
 # EXPLORATORY local-keypad (SAR ADC) map for the other-board firmware (OKbin / Blaupunkt): FUNCTION  CHANNEL.BIN.HOLD_DISPATCHES
 # Evidence: tools in docs/other-board-bringup.md ("Keys"): the original scan routine (805759D8/80575AF4) takes 30 ADC samples per channel and compares them with
-# thresholds 32/94/156/212; each press below was injected as a held voltage and its effect on the first-install page (surface 0x01211100/0x01356740) observed.
+# thresholds 32/94/156/212; each press below was injected as a held voltage and its effect observed (first-install page, then the NO SIGNAL screen and main menu).
 # A 20 M-dispatch hold gives exactly one step per press (a shorter hold is not registered by the debounce, 14 M is not enough for channel 1).
-# Not mapped (no visible effect on the first-install page): channel 0 bins 2 and 3, channel 1 bin 0 (probably SOURCE / POWER / OK; unverified).
-RIGHT	0.0.20000000	language Deutsch -> Italiano (one step right)
+# The keypad has two ADC channels with four keys each (channels 2..7 and the idle bin gave no effect); local key CH1.0 is the keypad SOURCE/INPUT key (cycles the Eingangsquelle list down; acts as OK on the first-install page). SOURCE needs the IR remote,
+# whose PM IR FIFO the OKbin firmware never polls in this model (pm_ir_fifo_pops stays 0), so no SOURCE function is offered.
+RIGHT	0.0.20000000	language Deutsch -> Italiano (one step right); in the main menu the page tab moves right
 VOL+	0.0.20000000	same key position as RIGHT (local VOL+/VOL- act as left/right in the menu)
 LEFT	0.1.20000000	language Deutsch -> Francais (one step left)
 VOL-	0.1.20000000	same key position as LEFT
-UP	1.1.20000000	highlight OSD Sprache -> Energiemodus (previous row, wraps; LCN is greyed out)
+# (IR carries this key now, see okbin-ir-keymap.tsv; the SAR key was) MENU	0.2.20000000	BEHAVIOURAL (2026-12-06, from okbin-nosignal.snap): on the NO SIGNAL screen opens the main menu (Sendersuche page, bottom bar MENU/OK/EXIT/INFO); RIGHT x5 then reaches KONFIGURATION
+# (IR carries this key now, see okbin-ir-keymap.tsv; the SAR key was) EXIT	0.3.20000000	BEHAVIOURAL: on the first-install page opens the dialog "Erstinstallation nicht Abgeschlossen. Moechten Sie Beenden? Ja / Das naechste Mal / Nein"; no visible effect on the NO SIGNAL screen
+# (IR carries this key now, see okbin-ir-keymap.tsv; the SAR key was) UP	1.1.20000000	highlight OSD Sprache -> Energiemodus (previous row, wraps; LCN is greyed out)
 CH+	1.1.20000000	same key position as UP
-DOWN	1.2.20000000	highlight OSD Sprache -> Land (next row)
+# (IR carries this key now, see okbin-ir-keymap.tsv; the SAR key was) DOWN	1.2.20000000	highlight OSD Sprache -> Land (next row)
 CH-	1.2.20000000	same key position as DOWN
-MENU	1.3.20000000	closes the first-install page (window address becomes 0)
+# (IR carries this key now, see okbin-ir-keymap.tsv; the SAR key was) OK	1.0.20000000	BEHAVIOURAL: on the first-install page opens Sendersuche (scan page); with the quit dialog open (raised by EXIT) it activates the highlighted button: on "Ja" the page closes and the TV shows NO SIGNAL
+POWER	1.3.20000000	BEHAVIOURAL: standby ("Wait for PM51 standby" in the log); on the first-install page the OSD window disappears. Earlier revisions of this file called this key MENU

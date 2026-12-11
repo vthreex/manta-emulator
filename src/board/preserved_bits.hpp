@@ -39,6 +39,14 @@ public:
 private:
   static bool unknown(const Value &v) { for(auto b:v) if(b.byte) return true; return false; }
 public:
+  void seedDirect2(unsigned rt, uint32_t known, uint32_t k0, uint32_t k1) {
+    started_ = true;
+    auto& v = registers_[rt];
+    v = {};
+    for (unsigned i = 0; i < 16; ++i)
+      if (!(known & (1u << i))) v[i] = {(i < 8) ? k0 : k1, uint8_t(i & 7)};
+    if (unknown(v)) live_ |= 1u << rt; else live_ &= ~(1u << rt);
+  }
   void seed(unsigned rt,unsigned width,uint32_t known,const std::function<uint32_t(unsigned)> &key) {
     started_=true;
     auto &v=registers_.at(rt); v={};

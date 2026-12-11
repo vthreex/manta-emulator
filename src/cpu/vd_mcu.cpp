@@ -443,6 +443,13 @@ struct VdMcuCpu::Impl {
       // An opaque byte waiting in ACC therefore remains opaque data while
       // the original code adjusts an independent private-RAM pointer.
       if((opcode>=0x08 && opcode<=0x0f) || (opcode>=0x18 && opcode<=0x1f))independent=true;
+      // Original DVB-T0376 counts shifts with DJNZ B while ACC holds an
+      // opaque measurement byte. DJNZ uses only its direct counter; ACC,
+      // parity and carry are unchanged. Admit only fully known local counters
+      // (never ACC/PSW or an untracked peripheral SFR).
+      if(opcode==0xd5 && ((operand<128 && m.registerKnown[operand]==255) ||
+         (operand==0x82 && m.dplKnown==255) || (operand==0x83 && m.dphKnown==255) ||
+         (operand==0xf0 && m.bKnown==255)))independent=true;
       if(opcode==0x54 || opcode==0x44 || opcode==0x64){
         auto bits=cpu->mCodeMem[uint16_t(pc+1)];
         if(opcode!=0x64)m.aKnown|=opcode==0x54?uint8_t(~bits):bits;

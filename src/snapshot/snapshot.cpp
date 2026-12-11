@@ -435,11 +435,30 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
       auto oldLines = split(canon), nowLines = split(options_.stateCanonical);
       bool subset = options_.loadAllowExtraOptions && !canon.empty();
       std::vector<std::string> remaining = nowLines;
-      // Older snapshots fingerprinted the TS-processor dispatch divider; it is a scheduling ratio only (re-applied after the restore).
-      for (const char* opt : {"--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations"})
+      // Options older snapshots fingerprinted but which are not machine state: side-core scheduling ratios and aerial
+      // content (re-applied after the restore), host-environment file paths, and per-run instruction budgets. Stripping
+      // them here is what lets a checkpoint survive a repository move or a changed budget.
+      for (const char* opt : {"--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations",
+                              "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
+                              "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
+                              "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
+                              "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget"})
         for (size_t k = 0; k < oldLines.size();) if (oldLines[k] == opt) oldLines.erase(oldLines.begin() + k, oldLines.begin() + std::min(oldLines.size(), k + 2)); else ++k;
       if (subset) for (auto& l : oldLines) { auto it = std::find(remaining.begin(), remaining.end(), l); if (it == remaining.end()) { subset = false; break; } remaining.erase(it); }
-      if (!subset) throw SnapshotError("snapshot was taken under a different run configuration (diagnostic assumptions/options differ)");
+      if (!subset) {
+        // Name the options that differ instead of only saying "different": the snapshot's lines missing from this run
+        // (removed, or removed and replaced by another value) and this run's lines the snapshot did not have.
+        std::vector<std::string> missing, added;
+        std::vector<std::string> left = nowLines;
+        for (auto& l : oldLines) { auto it = std::find(left.begin(), left.end(), l); if (it == left.end()) missing.push_back(l); else left.erase(it); }
+        added = left;
+        auto render = [](const std::vector<std::string>& v) { std::string s; for (size_t i = 0; i < v.size() && i < 12; ++i) { if (i) s += " "; s += v[i]; } if (v.size() > 12) s += " (+" + std::to_string(v.size() - 12) + " more)"; return s; };
+        std::string why = "snapshot was taken under a different run configuration";
+        if (!missing.empty()) why += "; in the snapshot but not now: " + render(missing);
+        if (!added.empty()) why += "; now but not in the snapshot: " + render(added);
+        if (!options_.loadAllowExtraOptions && !added.empty()) why += " (--load-state-allow-extra-options accepts the added ones)";
+        throw SnapshotError(why);
+      }
       for (auto& l : remaining) snapshotOptionDelta_ += l + " ";
       extraTokens = remaining;
     }
@@ -571,7 +590,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     // Coprocessor / JPD / FIQ / YUV-stretch / zero-unknown diagnostics: all read at run time, none has state in the snapshot (the coprocessor model refuses a snapshot taken
     // after the guest released the core).
     if (t == "--exploratory-copro" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||
-        t == "--diagnostic-riu-zero-unknown-reads") continue;
+        t == "--diagnostic-riu-zero-unknown-reads" || t == "--fast-mmio") continue;
     if (t == "--exploratory-copro-mips-irq" || t == "--exploratory-copro-jpd-dump" || t == "--exploratory-copro-capture" || t == "--exploratory-copro-watch" ||
         t == "--exploratory-copro-dump-start") { ++i; continue; }
     if (t == "--exploratory-copro-seq") { i += 2; continue; }
@@ -608,6 +627,10 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
   resumePc_ = pc;
   resumed_ = true;
   if (options_.exploratoryCpiAfterLoad) virtualTime_.switchCpi(uint32_t(options_.exploratoryCpiAfterLoad), dispatches_);   // EXPLORATORY: time runs slower per instruction from the restored state on
+  if (options_.exploratoryCopro && !copro_.started) {
+    uint8_t ctl = 0;
+    if (riu_.coproPeekByte(0x1f201fe0u, ctl) && ctl == 3) startCopro(0x1f201fe0u);
+  }
   if (options_.exploratoryCopro && copro_.started && irqLinesApplied_) cpu_.setIrqLines(irqLinesApplied_);
 }
 }  // namespace manta

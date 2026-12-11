@@ -45,7 +45,8 @@ void frontendHost(const std::string& shmName, std::shared_ptr<GopPreviewStore> s
       while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
       std::istringstream in(line);
       std::string cmd, arg;
-      in >> cmd >> arg;
+      in >> cmd;
+      std::getline(in >> std::ws, arg);
       if (cmd == "KEY" && !arg.empty()) store->remote->push(arg);
       else if (cmd == "RAW" && !arg.empty()) store->remote->push("raw=" + arg);
       else if (cmd == "PAUSE") store->remote->paused = true;
@@ -65,11 +66,32 @@ void frontendHost(const std::string& shmName, std::shared_ptr<GopPreviewStore> s
     if (f && f->sequence != shown && !f->empty() && size_t(f->width) * f->height <= kMaxPixels) {
       shown = f->sequence;
       out.resize(f->bgra.size());
-      for (uint32_t y = 0; y < f->height; ++y)
+      const bool hasYuv = f->planeBgra.empty() && !f->planeYuv422.empty() && f->planeYuvW >= 2 && f->planeYuvH >= 1;
+      auto clamp8 = [](int v) -> uint32_t { return uint32_t(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+      for (uint32_t y = 0; y < f->height; ++y) {
+        const uint32_t sy = hasYuv ? uint32_t(uint64_t(y) * f->planeYuvH / f->height) : 0u;
+        const uint8_t* yuvRow = hasYuv ? (f->planeYuv422.data() + size_t(sy) * f->planeYuvW * 2) : nullptr;
         for (uint32_t x = 0; x < f->width; ++x) {
           size_t i = size_t(y) * f->width + x;
-          out[i] = f->covered[i] ? (f->bgra[i] | 0xff000000u) : !f->planeBgra.empty() ? (f->planeBgra[i] & 0x00ffffffu) : f->planeActive ? (f->planeRgb & 0x00ffffffu) : 0u;   // alpha 0xFF = guest pixel, 0 = backdrop (video plane colour/picture)
+          if (f->covered[i]) {
+            out[i] = f->bgra[i] | 0xff000000u;
+          } else if (!f->planeBgra.empty()) {
+            out[i] = f->planeBgra[i] | 0xff000000u;
+          } else if (hasYuv) {
+            uint32_t sx = uint32_t(uint64_t(x) * f->planeYuvW / f->width);
+            const uint8_t* p = yuvRow + size_t(sx & ~1u) * 2;
+            int Y = (sx & 1) ? int(p[2]) : int(p[0]);
+            int U = int(p[1]) - 128;
+            int V = int(p[3]) - 128;
+            uint32_t R = clamp8(Y + ((359 * V) >> 8));
+            uint32_t G = clamp8(Y - ((88 * U + 183 * V) >> 8));
+            uint32_t B = clamp8(Y + ((454 * U) >> 8));
+            out[i] = 0xff000000u | (R << 16) | (G << 8) | B;
+          } else {
+            out[i] = f->planeActive ? (f->planeRgb | 0xff000000u) : 0xff000000u;
+          }
         }
+      }
       hdr->seqBegin = ++seq;
       MemoryBarrier();
       hdr->width = f->width; hdr->height = f->height; hdr->checksum = f->checksum;

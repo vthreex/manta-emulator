@@ -738,10 +738,12 @@ std::optional<PanelTiming> Riu::panelTiming() const {
 void Riu::updateOutputTiming(uint64_t tick) {
   if(!exploratoryDisplayClock) return;
   if(auto t=panelTiming(); t && (knownBits(0x1f20174c,1)&1))
-    { if(scaler_.program(*t,!(get(0x1f20174c,1)&1),tick))
+    { if(scaler_.program(*t,!(get(0x1f20174c,1)&1),tick)) {
+      gopEdgeValidUntil_ = 0;
       event("exploratory_panel_timing",0x1f205e00,0,uint32_t(exploratoryDisplayClock),"HYPOTHETICAL output clock; pulse phase begins on original geometry/clock programming, never on a read");
+      }
     }
-  else scaler_.invalidate();
+  else { scaler_.invalidate(); gopEdgeValidUntil_ = 0; }
 }
 bool Riu::gopBankKnown() const {
   auto it = bytes_.find(0x1f203ffc);
@@ -756,22 +758,7 @@ RiuByte Riu::gopByte(unsigned bank, unsigned offset) const {
   auto it = bytes_.find(0x80000000u + (bank << 10) + offset);
   return it == bytes_.end() ? RiuByte{} : it->second;
 }
-uint32_t Riu::storageKey(uint32_t a) const {
-  if (a >= 0x1f203e00 && a < 0x1f203ffc)
-    return 0x80000000u + (uint32_t(gopBank()) << 10) + a - 0x1f203e00;
-  if (a >= 0x1f205e04 && a < 0x1f206000) {
-    auto selector = bytes_.find(0x1f205e00);
-    if (selector == bytes_.end() || selector->second.known != 255)
-      throw std::runtime_error("SC access before bank selector is known");
-    return 0x81000000u + (uint32_t(selector->second.value) << 10) + a - 0x1f205e00;
-  }
-  if(a>=0x1f206c04 && a<0x1f206e00) {
-    auto bank=combBank();
-    if(!bank)throw std::runtime_error("COMB access before bank selector is known");
-    return 0x82000000u+(uint32_t(*bank)<<10)+a-0x1f206c00;
-  }
-  return a;
-}
+// storageKey(uint32_t) is defined inline in riu.hpp
 std::string Riu::geReg0History() const {
   std::string out="; last GE reg00 writes (pc=value):";char buffer[40];
   for(auto [p,v]:geReg0Writes){std::snprintf(buffer,sizeof buffer," %08X=%04X",p,v);out+=buffer;}
@@ -816,19 +803,19 @@ uint32_t Riu::knownBits(uint32_t a, unsigned n) const {
     if(a+i==0x1f001d84 && pmPowerGood_.configured())v|=7u<<(8*i);
     if(a+i==0x1f003c05 && exploratoryFetchRevisionByte_>=0){v|=255u<<(8*i);continue;}
     if(a+i==0x1f003d9d && exploratoryVifRevision_>=0){v|=255u<<(8*i);continue;}
-    auto it = bytes_.find(storageKey(a + i));
-    if (it != bytes_.end())
-      v |= uint32_t(it->second.known) << (8 * i);
+    if (const RiuByte* b = bytes_.findPtr(storageKey(a + i)))
+      v |= uint32_t(b->known) << (8 * i);
     if(VifZeroInput::observation(a+i)){
       v&=~(255u<<(8*i));v|=uint32_t(vifZeroInput_.sample(a+i).known)<<(8*i);
     }
   }
-  if(exploratoryAvdHtotal_>=0)
+  if(exploratoryAvdHtotal_>=0 && a<=0x1f206b90 && uint64_t(a)+n>0x1f206b8d)
     for(unsigned i=0;i<n;++i)if(a+i==0x1f206b8d || a+i==0x1f206b90)v|=255u<<(8*i);
   if(exploratoryAvdNoise_>=0 && a<=0x1f206a04 && uint64_t(a)+n>0x1f206a04)v|=255u<<(8*(0x1f206a04-a));
-  for(const auto& h:hypothesisBits_)
-    if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h))v|=uint32_t(h.mask)<<(8*(h.address-a));
-  if(exploratoryAfecIndirect_>=0 && afecIndirectActive())
+  if(mayHaveHypothesis(a,n))
+    for(const auto& h:hypothesisBits_)
+      if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h))v|=uint32_t(h.mask)<<(8*(h.address-a));
+  if(exploratoryAfecIndirect_>=0 && a<=0x1f206b3c && uint64_t(a)+n>0x1f206b39 && afecIndirectActive())
     for(unsigned i=0;i<n;++i)if(a+i==0x1f206b39 || a+i==0x1f206b3c)v|=255u<<(8*i);
   // Live VIF carrier-recovery lock status; only bit 0 is defined, and only by the explicit bracketing diagnostic.
   if(diagnosticVifCrLock_>=0 && a<=0x1f224471 && uint64_t(a)+n>0x1f224471)
@@ -842,7 +829,7 @@ uint32_t Riu::knownBits(uint32_t a, unsigned n) const {
     if((exploratoryAvdNoHsync_ && analogDisconnected_) || exploratoryAtvSignal_ || atvLockedStation()>=0)v|=bit;
     if(atvLockedStation()>=0)v|=0xffu<<(8*(0x1f206b99-a));
   }
-  if(atvLockedStation()>=0){ for(uint32_t at:{0x1f206b98u,0x1f206b8du,0x1f206b90u,0x1f206a04u,0x1f206b89u,0x1f206b8cu,0x1f206b94u,0x1f206bb8u})if(a<=at && uint64_t(a)+n>at)v|=0xffu<<(8*(at-a)); if(a<=0x1f206a01 && uint64_t(a)+n>0x1f206a01)v|=0xffu<<(8*(0x1f206a01-a)); if(a<=0x1f224471 && uint64_t(a)+n>0x1f224471)v|=0xffu<<(8*(0x1f224471-a)); if(a<=0x1f224470 && uint64_t(a)+n>0x1f224470)v|=0xffu<<(8*(0x1f224470-a));
+  if(!atvStations.empty() && atvLockedStation()>=0){ for(uint32_t at:{0x1f206b98u,0x1f206b8du,0x1f206b90u,0x1f206a04u,0x1f206b89u,0x1f206b8cu,0x1f206b94u,0x1f206bb8u})if(a<=at && uint64_t(a)+n>at)v|=0xffu<<(8*(at-a)); if(a<=0x1f206a01 && uint64_t(a)+n>0x1f206a01)v|=0xffu<<(8*(0x1f206a01-a)); if(a<=0x1f224471 && uint64_t(a)+n>0x1f224471)v|=0xffu<<(8*(0x1f224471-a)); if(a<=0x1f224470 && uint64_t(a)+n>0x1f224470)v|=0xffu<<(8*(0x1f224470-a));
   }
   if(a<=0x1f206e41 && uint64_t(a)+n>0x1f206e41){
     auto bit=0x80u<<(8*(0x1f206e41-a));v&=~bit;
@@ -896,8 +883,8 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   for (unsigned i = 0; i < n; ++i) {
     if(a+i==0x1f003c05 && exploratoryFetchRevisionByte_>=0){v|=uint32_t(exploratoryFetchRevisionByte_)<<(8*i);continue;}
     if(a+i==0x1f003d9d && exploratoryVifRevision_>=0){v|=uint32_t(exploratoryVifRevision_)<<(8*i);continue;}
-    auto it = bytes_.find(storageKey(a + i));
-    auto byte=uint32_t(it == bytes_.end() ? 0xa5 : it->second.value);
+    const RiuByte* b = bytes_.findPtr(storageKey(a + i));
+    auto byte=uint32_t(b ? b->value : 0xa5);
     if(VifZeroInput::observation(a+i)){
       auto sample=vifZeroInput_.sample(a+i);
       byte=(0xa5u&~sample.known)|(sample.value&sample.known);
@@ -908,19 +895,20 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
     if(candidateTspPackets && a+i==0x1f202bf9)byte=(byte&~0x20u)|((tspRawWord(0x2130dc).value&0x80000000u)?0x20:0);
     v |= byte << (i * 8);
   }
-  if(exploratoryAfecIndirect_>=0 && afecIndirectActive())
+  if(exploratoryAfecIndirect_>=0 && a<=0x1f206b3c && uint64_t(a)+n>0x1f206b39 && afecIndirectActive())
     for(unsigned i=0;i<n;++i){
       if(a+i==0x1f206b39)v=(v&~(255u<<(8*i)))|(uint32_t(afecIndirectValue_>>8)<<(8*i));
       if(a+i==0x1f206b3c)v=(v&~(255u<<(8*i)))|(uint32_t(afecIndirectValue_&255)<<(8*i));
     }
-  for(const auto& h:hypothesisBits_)
-    if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){
-      auto shift=8*(h.address-a);v=(v&~(uint32_t(h.mask)<<shift))|(uint32_t(h.value)<<shift);
-    }
+  if(mayHaveHypothesis(a,n))
+    for(const auto& h:hypothesisBits_)
+      if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){
+        auto shift=8*(h.address-a);v=(v&~(uint32_t(h.mask)<<shift))|(uint32_t(h.value)<<shift);
+      }
   if(exploratoryAvdNoise_>=0 && a<=0x1f206a04 && uint64_t(a)+n>0x1f206a04){
     auto shift=8*(0x1f206a04-a);v=(v&~(255u<<shift))|(uint32_t(exploratoryAvdNoise_)<<shift);
   }
-  if(exploratoryAvdHtotal_>=0)
+  if(exploratoryAvdHtotal_>=0 && a<=0x1f206b90 && uint64_t(a)+n>0x1f206b8d)
     for(unsigned i=0;i<n;++i){
       if(a+i==0x1f206b8d)v=(v&~(255u<<(8*i)))|(uint32_t(exploratoryAvdHtotal_&255)<<(8*i));
       if(a+i==0x1f206b90)v=(v&~(255u<<(8*i)))|(uint32_t((exploratoryAvdHtotal_>>8)&255)<<(8*i));
@@ -937,7 +925,7 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   // EXPLORATORY ATV station (docs/atv-tuner-model.md): while the firmware's PLL frame tunes within 0.5 MHz of a user station the analog chain
   // reports a PAL signal: AFEC status bit14 HSYNC present, published HTotal 1135 (PAL line in 4xfsc clocks, the firmware's own table 80627940),
   // VIF carrier-recovery lock bit0 = 1, AFEC noise magnitude growing with the tuning offset (scale ASSUMED). Off-station nothing changes.
-  { double off=0; const int st=atvLockedStation(&off);
+  if(!atvStations.empty()){ double off=0; const int st=atvLockedStation(&off);
     if(st>=0){
       auto setb=[&](uint32_t at,uint32_t mask,uint32_t val){ if(a<=at && uint64_t(a)+n>at){auto sh=8*(at-a);v=(v&~(mask<<sh))|(val<<sh);} };
       static const unsigned atvMask=std::getenv("MANTA_ATV_MASK")?unsigned(std::strtoul(std::getenv("MANTA_ATV_MASK"),nullptr,0)):31u;
@@ -1016,8 +1004,21 @@ void Riu::latchGopRegisters(uint64_t tick,const char* cause){
 }
 void Riu::advanceGopUpdate(uint64_t tick){
   if(!exploratoryGopVsyncLatch)return;
-  if(gopUpdate_.advance(gopSyncEdge(tick)))latchGopRegisters(tick,"programmed output VSYNC edge");
-  publishGopAck();
+  if(!gopUpdate_.pending() && !gopAckDirty_)return;
+  bool changed=gopAckDirty_;
+  if(gopUpdate_.pending()){
+    std::optional<uint64_t> edge;
+    if(tick<gopEdgeValidUntil_){
+      edge=gopCachedEdge_;
+    }else{
+      edge=gopSyncEdge(tick);
+      gopCachedEdge_=edge;
+      gopEdgeValidUntil_=edge?scaler_.nextVsyncEdgeTick(tick,*edge):0;
+    }
+    if(gopUpdate_.advance(edge)){latchGopRegisters(tick,"programmed output VSYNC edge");changed=true;}
+  }
+  if(changed)publishGopAck();
+  gopAckDirty_=false;
 }
 RiuByte Riu::gopActiveByte(unsigned bank,unsigned offset)const{
   if(bank>=16 || offset>=0x1fc)throw std::runtime_error("GOP active register out of bounds");
@@ -1025,6 +1026,7 @@ RiuByte Riu::gopActiveByte(unsigned bank,unsigned offset)const{
   return it==gopActive_.end()?RiuByte{}:it->second;
 }
 uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t tick) {
+  { uint8_t irb=0; if(n==1&&irPeriodRead(a,irb))return irb; }
   if(dvbtPollTimer.divider)dvbtTimerClock=tick;
   if (tick >= writeLogFrom && (readLog.size() < 6000 || readLog.count(a))) { auto& s = readLog[a]; if (!s.count) s.firstPc = pc; ++s.count; s.width = n; }
   if(miu1DoneCycles && a==0x1f203104u && (n==2 || n==4)){
@@ -1063,7 +1065,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     return v;
   }
   if(a>=0x1f205e04 && a<0x1f206000)seedLazyInit(a,n);
-  for(auto& h:hypothesisBits_)if(h.ack && h.pending && a<=h.address && uint64_t(a)+n>h.address){
+  if(mayHaveHypothesis(a,n))for(auto& h:hypothesisBits_)if(h.ack && h.pending && a<=h.address && uint64_t(a)+n>h.address){
     auto& byte=bytes_[storageKey(h.address)];byte.value=h.value;byte.known=255;h.pending=false;
   }
   if(vifZeroInput_.enabled())for(unsigned i=0;i<n;++i)if(VifZeroInput::observation(a+i)){
@@ -1076,8 +1078,8 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     break;
   }
   if(usbHost.enabled() && UsbHost::inRange(a,n) && usbHost.owns(a,n))return usbHost.read(a,n,tick);
-  if(usbHost.enabled())usbHost.advance(tick);
-  advanceGopUpdate(tick);
+  if (usbHost.enabled()) usbHost.advance(tick);
+  if (exploratoryGopVsyncLatch && ((gopUpdate_.pending() && tick >= gopEdgeValidUntil_) || gopAckDirty_)) advanceGopUpdate(tick);
   advancePm(tick);
   advanceTsp(tick);
   advanceVd(tick);
@@ -1143,9 +1145,17 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
         "actual guest RAM bytes installed into internal QMEM; sha256="+sha256(tspDownload_.transferred())+"; transfer latency provisional, auxiliary CPU not emulated");
   if(candidateTsp)tsp_.execute(tick);
   if(candidateGe)ge_.advance(tick);
-  bool masked = consumedRead_.contains(a);
-  auto provenConsumed = masked ? consumedRead_.at(a) : 0;
-  consumedRead_.clear(); // one-shot proof, including peripheral early returns
+  bool masked = false;
+  uint32_t provenConsumed = 0;
+  if (hasFastConsumed_) {
+    masked = (fastConsumedAddr_ == a);
+    provenConsumed = masked ? fastConsumedMask_ : 0;
+    hasFastConsumed_ = false;
+  } else if (!consumedRead_.empty()) {
+    masked = consumedRead_.contains(a);
+    provenConsumed = masked ? consumedRead_.at(a) : 0;
+    consumedRead_.clear(); // one-shot proof, including peripheral early returns
+  }
   if(candidatePmIrFifo_ && a<=0x1f007b59 && uint64_t(a)+n>0x1f007b59){
     ++pmIrStatusReads_;
     event("pm_ir_fifo_observation",a,n,get(a,n),
@@ -1162,16 +1172,16 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     event("exploratory_vif_chip_revision",a,n,unsigned(exploratoryVifRevision_),
       "EXPLICIT unverified silicon-revision input; Titania4 header REG_CHIP_REVISION1ECF maps byte3D9D; actual Manta stepping unknown; independent of fetch byte3C05, no completion generated");
   }
-  if(exploratoryAfecIndirect_>=0 && afecIndirectActive() && ((a<=0x1f206b39 && uint64_t(a)+n>0x1f206b39) || (a<=0x1f206b3c && uint64_t(a)+n>0x1f206b3c))){
+  if(exploratoryAfecIndirect_>=0 && ((a<=0x1f206b39 && uint64_t(a)+n>0x1f206b39) || (a<=0x1f206b3c && uint64_t(a)+n>0x1f206b3c)) && afecIndirectActive()){
     ++afecIndirectReads_;
     event("exploratory_afec_indirect_read",a,n,afecIndirectValue_,
       "HYPOTHESIS: indirect AFEC register 6A3C (address latched in 11A1:11A0 with bit7 set) returns this 16-bit content; content/semantics unknown, bracketed");
   }
-  for(auto& h:hypothesisBits_)
+  if(mayHaveHypothesis(a,n))for(auto& h:hypothesisBits_)
     if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){
       ++h.reads;
-      char label[160];snprintf(label,sizeof label,"HYPOTHESIS, not a measurement: only bits %02X of this byte read as %02X (bit-scoped constant); other bits keep their provenance; real value unknown, bracket it",h.mask,h.value);
-      event("exploratory_hypothesis_bits",h.address,1,h.value,label);
+      if(!fastMmio){char label[160];snprintf(label,sizeof label,"HYPOTHESIS, not a measurement: only bits %02X of this byte read as %02X (bit-scoped constant); other bits keep their provenance; real value unknown, bracket it",h.mask,h.value);
+      event("exploratory_hypothesis_bits",h.address,1,h.value,label);}
     }
   if(exploratoryAvdNoise_>=0 && a<=0x1f206a04 && uint64_t(a)+n>0x1f206a04){
     ++avdNoiseReads_;
@@ -1218,7 +1228,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   }
   if(opaque && symbolicInit) {
     auto v=get(a,n);
-    event("read",a,n,v,"INVALID one-shot sample; machine bit-provenance guard rejects first decision/new-device use");
+    if(!fastMmio) event("read",a,n,v,"INVALID one-shot sample; machine bit-provenance guard rejects first decision/new-device use");
     return v;
   }
   if (exploratoryDisplayClock && a==0x1f205e78 && n==1 && (scBank()==1 || scBank()==3) && masked && provenConsumed==1) {
@@ -1231,7 +1241,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
         }
         lastOutputSync_=*state;
         auto value=(get(a,n)&~1u)|*state;
-        event("read",a,n,value,"EXPLORATORY output-VSYNC bit only; known clock gate, guest-programmed geometry, explicit clock-rate assumption");
+        if(!fastMmio) event("read",a,n,value,"EXPLORATORY output-VSYNC bit only; known clock gate, guest-programmed geometry, explicit clock-rate assumption");
         return value;
       }
     }
@@ -1240,18 +1250,18 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   }
   if(exploratoryDlcTimeout && a==0x1f205e10 && n==1 && scBank()==0x1a && masked && provenConsumed==8) {
     auto v=get(a,n)&~8u;
-    event("read",a,n,v,"EXPLORATORY DLC completion held low to exercise stock timeout, not hardware completion");
+    if(!fastMmio) event("read",a,n,v,"EXPLORATORY DLC completion held low to exercise stock timeout, not hardware completion");
     return v;
   }
   if (candidateChipId && a == 0x1f003d98 && n == 2) {
-    event("read", a, n, 0x18, "candidate Titania4 immutable chip identity inferred from original HAL check at 8054CDC4; silicon capture unverified");
+    if (!fastMmio) event("read", a, n, 0x18, "candidate Titania4 immutable chip identity inferred from original HAL check at 8054CDC4; silicon capture unverified");
     return 0x18;
   }
   if (candidateSpi && n == 2 && a >= 0x1f001000 && a < 0x1f001100) {
     auto value = spi_.read(a - 0x1f001000, mask, tick);
     if(std::getenv("MANTA_DBG_SPI") && a==0x1f001014)std::fprintf(stderr,"SPIDBG pc=%08x mask=%x pending=%d known=%x tick=%llu has=%d\n",pc,mask,int(spi_.pending()),spi_.dataKnown(),(unsigned long long)tick,int(value.has_value()));
     if (value) {
-      event("read", a, n, *value,
+      if (!fastMmio) event("read", a, n, *value,
             "SPI ISP command/read FIFO state; only statically proven consumed bits returned; "
             "configured " + std::string(spi_.nor.name()));
       return *value;
@@ -1260,7 +1270,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   if (candidateUtmi && n == 1 && (a == 0x1f207578 || a == 0x1f207478) && mask == 2) {
     auto done = utmi_[a == 0x1f207478].done(tick);
     auto value = (get(a, 1) & ~2u) | (done ? 2u : 0u);
-    event("read", a, n, value,
+    if (!fastMmio) event("read", a, n, value,
           "only CA_END consumed; derived from guest clock/start/hold/release sequence; analogue "
           "calibration data unknown");
     return value;
@@ -1269,7 +1279,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
       (a == 0x1f002420 || a == 0x1f002424 || a == 0x1f002620 || a == 0x1f002624)) {
     auto v = rtc_[a >= 0x1f002600].snapshot((a & 255) == 0x24);
     if (v) {
-      event("read", a, n, *v,
+      if (!fastMmio) event("read", a, n, *v,
             "RTC snapshot from guest divider/control commands; virtual clock pacing");
       return *v;
     }
@@ -1282,7 +1292,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     auto v = get(a, n) & ~0x8000u;
     if (tick >= miuReady_[index])
       v |= 0x8000;
-    event("read", a, n, v,
+    if (!fastMmio) event("read", a, n, v,
           "MIU initialization completion after observed 0/8/C/E/1F sequence; provisional timing");
     return v;
   }
@@ -1290,7 +1300,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     auto v = get(a, n) & ~0xe000u;
     if (tick >= bistReady_)
       v |= bistResult_;
-    event("read", a, n, v,
+    if (!fastMmio) event("read", a, n, v,
           "BIST completion and failure derived from bounded guest DRAM write/read comparison");
     return v;
   }
@@ -1299,7 +1309,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     auto levels = gpio_.input(a, known);
     if (known && mask && (known & mask) == mask) {
       auto v = (get(a, 1) & ~uint32_t(known)) | levels;
-      event("read", a, n, v,
+      if (!fastMmio) event("read", a, n, v,
             "GPIO input resolved from guest OEN/output, pull-ups and external low driver; no "
             "attached I2C slave");
       return v;
@@ -1307,7 +1317,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   }
   if (uartEnabled_ && a == 0x1f201328 && n == 1) {
     uint32_t status = tick >= uartReady_ ? 0x60 : 0;
-    event("read", a, n, status,
+    if (!fastMmio) event("read", a, n, status,
           "candidate UART LSR: THRE/TEMT follows guest TX writes; no RX source");
     return status;
   }
@@ -1324,10 +1334,11 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
       bdmaPending_ = false;
     }
     auto v = bytes_.contains(a) ? get(a, 1) : 0;
-    event("read", a, n, v, "candidate BDMA busy/done status");
+    if (!fastMmio) event("read", a, n, v, "candidate BDMA busy/done status");
     return v;
   }
-  bool known = knownBits(a, n) == (n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1);
+  uint32_t kbAll = knownBits(a, n);
+  bool known = kbAll == (n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1);
   const bool runtimeRmw = pc == 0x8055b578 || pc == 0x8055b584 || pc == 0x803bd6f4 ||
                           pc == 0x803bd754 || pc == 0x803bd2e4 || pc == 0x8053bbdc ||
                           pc == 0x8053bc08 || pc == 0x8053bd18 || pc == 0x8053bc84 ||
@@ -1349,21 +1360,21 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
       event("gamma_commit", a, 1, uint32_t(gamma_.commits), "original guest-programmed gamma RAM transaction committed");
   }
   if (masked) {
-    if ((knownBits(a, n) & provenConsumed) == provenConsumed) {
-      event("read", a, n, v, "only known bits consumed by byte-verified immediate destructive ANDI; other bits remain unknown");
+    if ((kbAll & provenConsumed) == provenConsumed) {
+      if (!fastMmio) event("read", a, n, v, "only known bits consumed by byte-verified immediate destructive ANDI; other bits remain unknown");
       return v;
     }
   }
   if (candidateMiu && symbolicInit && (pc == 0xbfc01bc4 || pc == 0xbfc01b70) && n == 4 &&
-      (a == 0x1f221adc || a == 0x1f221bdc) && (knownBits(a, n) & 255) == 255) {
-    event("read", a, n, v,
+      (a == 0x1f221adc || a == 0x1f221bdc) && (kbAll & 255) == 255) {
+    if (!fastMmio) event("read", a, n, v,
           "only guest-programmed low byte of DDR phase seed is consumed; BFC01C3C/1C74 masks "
           "discard unknown upper bits");
     return v;
   }
   if ((pc == 0x8053bd80 || pc == 0x8053bde4) && n == 1 && bytes_.contains(a) &&
       (bytes_.at(a).known & mask) == mask) {
-    event("read", a, n, v, "only guest-masked GPIO bits are consumed and all are known");
+    if (!fastMmio) event("read", a, n, v, "only guest-masked GPIO bits are consumed and all are known");
     return v;
   }
   if (symbolicInit && runtimeRmw)
@@ -1372,24 +1383,25 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
                                                               : mask & 255;
   if (symbolicInit && pc == 0xbfc00c60)
     pendingRmw_[a] = mask & 255;
-  if (!known && symbolicInit && (rmw || pendingRmw_.contains(a))) {
-    event("read", a, n, v,
+  if (!known && symbolicInit && (rmw || (!pendingRmw_.empty() && pendingRmw_.contains(a)))) {
+    if (!fastMmio) event("read", a, n, v,
           "SYMBOLIC unknown bits preserved by verified configuration RMW; mask=" +
               std::to_string(mask));
     return v;
   }
   if (!known && zeroUnknownReads) {
     ++zeroUnknownTotal;
-    if (zeroUnknownLog.size() < 4000 || zeroUnknownLog.count(a)) ++zeroUnknownLog[a];
+    if (auto it = zeroUnknownLog.find(a); it != zeroUnknownLog.end()) ++it->second;
+    else if (zeroUnknownLog.size() < 4000) zeroUnknownLog.emplace(a, 1);
     uint32_t zv = 0, lineValue = 0;
-    if (zeroUnknownKeepsKnown) zv = v & knownBits(a, n);   // unverified firmware: bytes the guest itself wrote keep their value inside a partly unknown word read
+    if (zeroUnknownKeepsKnown) zv = v & kbAll;   // unverified firmware: bytes the guest itself wrote keep their value inside a partly unknown word read
     // The PM IR FIFO model owns EMPTY (bit 1) and RPT (bit 0) of status byte 1F007B59. The blanket zero must not override them: a forced 0 there reads as
     // "FIFO not empty", so every 108 ms IR poll popped a phantom raw 00 key, which closed any open menu page.
     if (candidatePmIrFifo_ && a <= 0x1f007b59 && uint64_t(a) + n > 0x1f007b59) { unsigned sh = 8 * (0x1f007b59 - a), kb = knownBits(0x1f007b59, 1) & 3; zv = (zv & ~(kb << sh)) | (v & (kb << sh)); }
     if (auto reg = usbLineStateRegister(a, n, &lineValue)) { zv &= ~(0xc0u << (8 * (reg - a))); zv |= lineValue << (8 * (reg - a)); }   // the guest-powered-PHY line-state hypotheses still apply
-    if(zeroUnknownKeepsKnown)for(const auto& h:hypothesisBits_)   // unverified firmware: explicit --exploratory-mmio-bits hypotheses still decide the bits they name (the rest of the word stays the blanket zero)
+    if(zeroUnknownKeepsKnown && mayHaveHypothesis(a,n))for(const auto& h:hypothesisBits_)   // unverified firmware: explicit --exploratory-mmio-bits hypotheses still decide the bits they name (the rest of the word stays the blanket zero)
       if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){auto sh=8*(h.address-a);zv=(zv&~(uint32_t(h.mask)<<sh))|(uint32_t(h.value)<<sh);}
-    event("read", a, n, zv, "HYPOTHESIS (diagnostic): unknown register read returns 0 (USB line-state bits from their own hypothesis); not a measurement");
+    if (!fastMmio) event("read", a, n, zv, "HYPOTHESIS (diagnostic): unknown register read returns 0 (USB line-state bits from their own hypothesis); not a measurement");
     return zv;
   }
   if (!known) {
@@ -1397,7 +1409,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     event("blocked_read", a, n, v, "unknown reset/status bits; value is poison, execution stops");
     return v;
   }
-  event("read", a, n, v, "write latch only; hardware side effects unverified");
+  if (!fastMmio) event("read", a, n, v, "write latch only; hardware side effects unverified");
   return v;
 }
 void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, uint64_t tick) {
@@ -1457,7 +1469,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
   for(auto& h:hypothesisBits_)if(h.ack && a<=h.address && uint64_t(a)+n>h.address){h.pending=true;++h.reads;
     event("exploratory_mailbox_ack_armed",h.address,1,h.value,"HYPOTHESIS, not a measurement: a peer coprocessor acknowledges this mailbox byte; the next guest read returns the acknowledge value");}
   tspBurstMappingActive_=false;
-  advanceGopUpdate(tick); // latch the old shadow state before this timestamped write
+  if (exploratoryGopVsyncLatch && ((gopUpdate_.pending() && tick >= gopEdgeValidUntil_) || gopAckDirty_)) advanceGopUpdate(tick); // latch the old shadow state before this timestamped write
   advancePm(tick);
   advanceTsp(tick);
   advanceVd(tick);
@@ -1660,6 +1672,9 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       }
     }
   }
+  // HYPOTHESIS (Blaupunkt OKbin scan start, 2026-12-06): releasing the demodulator MCU reset (0x1F206900 written 0; original 805DEDE8 asserts 1 first) lets the
+  // internal DVB MCU boot, after which its mailbox command byte (0x1F224C00) reads 0xFF (idle/acknowledged) - the value 805E24E0 polls for.
+  if(dtvDemodModel && a==0x1f206900 && n==1 && v==0)livePut(0x1f224c00,0xff);
   if(candidateVdMcuProgram && (a==0x1f206900 || a==0x1f206901 || a==0x1f206905 ||
       a==0x1f206908 || a==0x1f206909 || a==0x1f206918)){
     if(n!=1 || knownBits(a,n)!=255)throw std::runtime_error("VD MCU program control/data requires fully known byte access");
@@ -1851,7 +1866,20 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         return geRegPair(address);};
       GeStretchRequest request;
       try{request=GeStretchRequest::decode(uint16_t(v),registers);}
-      catch(const std::exception&){throw std::runtime_error("GE BitBlt stretch/filter/mode unsupported");}
+      catch(const std::exception& error){
+        // Observation only (the thrown text below is a tested contract): keep why the decoder refused and the programmed GE registers in the summary.
+        guardedStretchDetail_=std::string("stretch decode refused (cmd ")+std::to_string(unsigned(v&0xffff))+"): "+error.what()+"; GE registers (index=value, known mask if partial):";
+        char buffer[48];
+        for(unsigned index=0;index<0x80;++index){
+          auto address=0x1f205000+4*index;auto value=get(address,2),known=knownBits(address,2);
+          if(!known)continue;
+          if(known==0xffff)snprintf(buffer,sizeof buffer," %02X=%04X",index,value&0xffff);
+          else snprintf(buffer,sizeof buffer," %02X=%04X/k%04X",index,value&0xffff,known&0xffff);
+          guardedStretchDetail_+=buffer;
+        }
+        event("ge_stretch_request_guarded",a,n,v,"GUARDED, not executed: "+guardedStretchDetail_);
+        throw std::runtime_error("GE BitBlt stretch/filter/mode unsupported");
+      }
       if(exploratoryGeYuvStretch && request.sourceFormat==0x0e && (request.destinationFormat==0x0e || request.destinationFormat==0x0c)){
         GeYuvStretch yuv;
         try{yuv=GeYuvStretch::decode(request,dramRead);}
@@ -2054,6 +2082,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
     if(exploratoryGopVsyncLatch){
       auto before=gopUpdate_.requests;
       bool force=gopUpdate_.write(uint16_t(get(0x1f203ffc,2)),uint16_t(knownBits(0x1f203ffc,2)),gopSyncEdge(tick));
+      gopAckDirty_=true;
       if(gopUpdate_.requests!=before)
         event("exploratory_gop_update_request",0x1f203ffc,2,0x100,"original complete100h pulse; pending actual shadow-register latch; ACK bits are hardware-owned; global scope/sync domain provisional");
       if(force)latchGopRegisters(tick,"original complete200h force pulse");

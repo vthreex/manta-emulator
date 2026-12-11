@@ -41,6 +41,7 @@ public:
   uint32_t picsr() const { return picsr_ | levelLines_; }
   uint32_t picmr() const { return picmr_; }
   uint32_t ttcr() const { return ttcr_; }
+  void advanceTimer(uint32_t n) { tickTimer(n); }
 
   // Execute one instruction (with its delay slot pending semantics). Returns false when halted.
   bool step() {

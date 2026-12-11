@@ -49,5 +49,15 @@ public:
     bool pulse=line>=timing_->vsyncStart && line<=timing_->vsyncEnd;
     return pulse ^ timing_->invert;
   }
+  uint64_t nextVsyncEdgeTick(uint64_t tick, uint64_t currentEdge) const {
+    if (!timing_ || !enabled_ || !hz_) return 0;
+    auto phase = uint64_t(timing_->htotal) * timing_->vsyncStart;
+    auto period = uint64_t(timing_->htotal) * timing_->vtotal;
+    uint64_t targetPixels = phase + currentEdge * period;
+    __uint128_t num = __uint128_t(targetPixels) * 312000000ull + hz_ - 1;
+    uint64_t elapsedNeeded = uint64_t(num / hz_);
+    uint64_t nextTick = origin_ + elapsedNeeded;
+    return nextTick > tick ? nextTick : tick + 1;
+  }
 };
 }

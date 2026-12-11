@@ -1,0 +1,64 @@
+diff --git a/include/unicorn/mips.h b/include/unicorn/mips.h
+old mode 100644
+new mode 100755
+index 47402e9..057ce73
+--- a/include/unicorn/mips.h
++++ b/include/unicorn/mips.h
+@@ -7,6 +7,7 @@
+ #ifndef UNICORN_MIPS_H
+ #define UNICORN_MIPS_H
+ #define UC_MIPS_MANTA_TIMER_API 1
++#define UC_MIPS_MANTA_IRQ_API 1
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -232,6 +233,8 @@ typedef enum uc_mips_reg {
+     UC_MIPS_REG_CP0_CAUSE,
+     UC_MIPS_REG_CP0_EPC,
+     UC_MIPS_REG_CP0_TICK,
++    // Manta external hardware interrupt lines IP2..IP6 (level mask); existing IDs unchanged.
++    UC_MIPS_REG_CP0_IRQ,
+     UC_MIPS_REG_ENDING, // <-- mark the end of the list or registers
+ 
+     // alias registers
+diff --git a/qemu/target/mips/unicorn.c b/qemu/target/mips/unicorn.c
+old mode 100644
+new mode 100755
+index 4b02acd..47d8dcc
+--- a/qemu/target/mips/unicorn.c
++++ b/qemu/target/mips/unicorn.c
+@@ -214,6 +214,19 @@ uc_err reg_write(void *_env, int mode, unsigned int regid, const void *value,
+             }
+             break;
+         }
++        case UC_MIPS_REG_CP0_IRQ: {
++            CHECK_REG_TYPE(mipsreg_t);
++            uint32_t lines = (uint32_t)(*(mipsreg_t *)value) & 0x1f;
++            env->CP0_Cause = (env->CP0_Cause & ~(0x1fU << 10)) | (lines << 10);
++            if (env->CP0_Cause & env->CP0_Status & CP0Ca_IP_mask) {
++                env_cpu(env)->interrupt_request |= CPU_INTERRUPT_HARD | CPU_INTERRUPT_EXITTB;
++                env_cpu(env)->tcg_exit_req = 1;
++                env_cpu(env)->icount_decr_ptr->u16.high = -1;
++            } else if (!(env->CP0_Cause & CP0Ca_IP_mask)) {
++                env_cpu(env)->interrupt_request &= ~CPU_INTERRUPT_HARD;
++            }
++            break;
++        }
+         case UC_MIPS_REG_CP0_COUNT:
+             CHECK_REG_TYPE(mipsreg_t); env->CP0_Count = *(mipsreg_t *)value; break;
+         case UC_MIPS_REG_CP0_COMPARE:
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+old mode 100644
+new mode 100755
+index bbeb4b9..97cfdea
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -947,7 +947,7 @@ static inline bool tcg_op_buf_full(TCGContext *tcg_ctx)
+      * 16-bit unsigned offsets, TranslationBlock.jmp_reset_offset[]
+      * and TCGContext.gen_insn_end_off[].
+      */
+-    return tcg_ctx->nb_ops >= 4000;
++    return tcg_ctx->nb_ops >= 4000 || tcg_ctx->nb_temps >= TCG_MAX_TEMPS - 96;   /* Manta: end the TB before the temp array overflows (tcg_temp_alloc has no bound check in release builds; hook instrumentation uses extra temps) */
+ }
+ 
+ /* pool based memory allocation */

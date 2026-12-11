@@ -53,6 +53,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   if (o.cp0Timer)
     cpu_.tickCount(0); // reject unavailable engine extension at launch
   riu_.symbolicInit = o.symbolicInit;
+  riu_.fastMmio = o.fastMmio;
   riu_.candidateBdma = o.candidateBdma;
   riu_.gpioI2c = o.gpioI2c;
   riu_.pllTuner(o.exploratoryPllTuner);
@@ -88,8 +89,8 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     throw std::runtime_error("VD SFR write-effect deferral requires the explicit bounded startup experiment");
   riu_.deferVdSfr8eWrite=o.deferVdSfr8eWrite;
   riu_.candidateAvdMcuProgram=o.candidateAvdMcuProgram;
-  // The IDMA interface of the stock Manta audio DSP (804FF690/804FF49C layout) is not assumed for other images: their audio bank 0x1F225A00.. is plain register storage here.
-  riu_.candidateAudioIdma=o.candidateAudioIdma && !o.unverifiedFirmware;
+  // Respect --candidate-audio-idma on both Native and Interpreter (frontend omits it for other-board profiles like Blaupunkt).
+  riu_.candidateAudioIdma=o.candidateAudioIdma;
   if(o.explorePmNonresumeBranch && (!o.symbolicInit || !o.deferDiagnosticReads || !o.exploratoryPm51SpiStartup))
     throw std::runtime_error("PM symbolic branch requires guarded original execution and connected PM; not a power/reset model");
   if(o.exploratoryAudioNoAck && (!o.candidateAudioIdma || !o.symbolicInit || !o.deferDiagnosticReads))
@@ -363,6 +364,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   for (auto& [address, mask] : o.selfClearBits) riu_.selfClearBits.push_back({address, mask});
   riu_.zeroUnknownKeepsKnown=o.unverifiedFirmware;
   if(o.exploratoryPmIrRptLatch)riu_.configurePmIrRptLatch();
+  if(o.exploratoryIrPeriodReceiver>=0)riu_.configureIrPeriodReceiver(uint16_t(o.exploratoryIrPeriodReceiver));
   riu_.configureOrTraceBudget(o.orFirstVisits,o.orBudget,o.orDivider);
   if(o.exploratorySarFullscale){
     if(!o.symbolicInit || !o.deferDiagnosticReads)throw std::runtime_error("SAR input/reference fixture requires explicitly guarded exploration");
@@ -704,6 +706,15 @@ void Msd309Machine::attachCopro() {
   copro_.jpd.ramSize = ramSize;
   copro_.jpd.ramWritten = [this](uint32_t a, size_t n){ preservedBits_.overwriteKnownMemory(a, n); unknownObservations_.overwriteKnownMemory(a, n); };
   copro_.watchAddr = options_.exploratoryCoproWatch;
+  if(options_.candidateGe)copro_.geStatusRead=[this]()->std::optional<uint32_t>{
+    const auto previous=riu_.stopReason;riu_.stopReason.clear();
+    try{
+      const uint32_t value=riu_.read(0x1f20501c,2,copro_.pc(),0xffffu,virtualTime_.cycles(dispatches_));
+      const bool failed=!riu_.stopReason.empty();riu_.stopReason=previous;
+      if(failed)return {};
+      return value;
+    }catch(...){riu_.stopReason=previous;return {};}
+  };
   copro_.captureAddr = options_.exploratoryCoproCapture;
   copro_.seqLo = options_.exploratoryCoproSeqLo;
   copro_.seqHi = options_.exploratoryCoproSeqHi;
@@ -765,6 +776,13 @@ void Msd309Machine::startCopro(uint32_t riuAddress) {
 void Msd309Machine::event(EvText kt, uint32_t a, unsigned n, uint32_t v, EvText dt) {
   ++sideEffectGen_;
   const std::string_view k = kt.view();
+  const bool isRead = k == "read", isWrite = k == "write";
+  if (options_.fastMmio && (isRead || isWrite || k == "deferred_gop_halfword_rmw" || k == "deferred_ge_context_sample" || k == "deferred_ge_init_check") &&
+      !trace_.is_open() && !replay_.is_open() &&
+      !options_.stuckPollLimit && !options_.pauseMmio && !(a >= 0x1f203e00 && a < 0x1f204000) && !(a >= 0x1f205000 && a < 0x1f205200)) {
+    if (isRead || isWrite) { ++mmio_; if (isWrite) ++writeEpoch_; }
+    return;
+  }
   std::string knowledgeDetail;
   if(options_.orRegisterLogChanges && k=="or1k_internal_read" && n==4){
     uint64_t key=(uint64_t(riu_.tspCpuPc())<<32)|a;
@@ -796,7 +814,6 @@ void Msd309Machine::event(EvText kt, uint32_t a, unsigned n, uint32_t v, EvText 
      !(options_.pauseMmio && options_.pauseMmio==a)){
     ++suppressedOrQmemTrace_;return;
   }
-  const bool isRead = k == "read", isWrite = k == "write";
   const bool recorded = isRead || isWrite || k == "blocked_read" || k == "deferred_read";
   const bool needLine = trace_.is_open() || replay_.is_open();
   uint32_t pc = 0, ra = 0, sp = 0;
@@ -832,7 +849,13 @@ void Msd309Machine::event(EvText kt, uint32_t a, unsigned n, uint32_t v, EvText 
     ++writeEpoch_;
   if (isRead) {
     auto key = (uint64_t(pc) << 32) | a;
-    auto &poll = polls_[key];
+    Poll* pollPtr = (key == lastPollKey_ && lastPoll_) ? lastPoll_ : nullptr;
+    if (!pollPtr) {
+      pollPtr = &polls_[key];
+      lastPollKey_ = key;
+      lastPoll_ = pollPtr;
+    }
+    auto &poll = *pollPtr;
     if (poll.epoch != writeEpoch_ || poll.value != v)
       poll.count = 0;
     poll.epoch = writeEpoch_;
@@ -960,8 +983,14 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
     }
   }
   m.fastPc_ = uint32_t(a);
+  if(m.options_.pcSampleEvery && ++m.pcSampleTick_>=m.options_.pcSampleEvery){m.pcSampleTick_=0;++m.pcSamples_[uint32_t(a)];}
   if(!m.options_.fastJit)++m.dispatches_;   // fast mode: the block hook already counted this instruction
-  if(!m.options_.fastJit && m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff)==0)m.copro_.run(0x4000);
+  if(!m.options_.fastJit && m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff)==0){
+    const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
+    const uint32_t cpc = m.copro_.pc();
+    if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
+    else m.copro_.run(postBoot ? 0x400 : 0x4000);
+  }
   if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
   if(!m.options_.historyPcs.empty() && a>=0x80000000u && a<0x81000000u)
     for(auto pc:m.options_.historyPcs)if(pc==a){m.publishPreview();break;}
@@ -1472,7 +1501,14 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
   if (m.dispatches_ >= m.hookLimit_) { m.budgetStop_ = true; uc_emu_stop(m.cpu_.handle); return; }
   const uint64_t n = size >= 4 ? size / 4 : 1, d = m.dispatches_;
   m.dispatches_ += n;
+  if (m.options_.pcLog && uint32_t(a) == m.options_.pcLog && m.pcLogHits_.size() < 40) {
+    char b[300];std::snprintf(b,sizeof b,"prev=%08x ra=%08x s0..s7=%08x %08x %08x %08x %08x %08x %08x %08x at=%llu",unsigned(m.prevPc_),unsigned(m.cpu_.reg(UC_MIPS_REG_RA)),
+      unsigned(m.cpu_.reg(UC_MIPS_REG_16)),unsigned(m.cpu_.reg(UC_MIPS_REG_17)),unsigned(m.cpu_.reg(UC_MIPS_REG_18)),unsigned(m.cpu_.reg(UC_MIPS_REG_19)),
+      unsigned(m.cpu_.reg(UC_MIPS_REG_20)),unsigned(m.cpu_.reg(UC_MIPS_REG_21)),unsigned(m.cpu_.reg(UC_MIPS_REG_22)),unsigned(m.cpu_.reg(UC_MIPS_REG_23)),(unsigned long long)m.dispatches_);
+    m.pcLogHits_.emplace_back(b);
+  }
   m.prevPc_ = m.fastPc_ = uint32_t(a);
+  if (m.options_.pcSampleEvery) { m.pcSampleTick_ += n; if (m.pcSampleTick_ >= m.options_.pcSampleEvery) { m.pcSampleTick_ %= m.options_.pcSampleEvery; ++m.pcSamples_[uint32_t(a)]; } }   // --pc-sample (block start, weighted by block length)
   if (m.options_.cp0Timer) {
     // Same accumulate-and-flush scheme as tickInstr (a Unicorn register write per block would dominate the run time).
     const uint32_t cpi = m.virtualTime_.cpi();
@@ -1492,7 +1528,12 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
   }
   if (m.options_.previewStore && ((d & ~m.options_.previewMask) != (m.dispatches_ & ~m.options_.previewMask)) && m.previewDue()) m.publishPreviewLive();
   if ((d >> 14) == (m.dispatches_ >> 14)) return;
-  if (m.options_.exploratoryCopro) m.copro_.run(0x4000);
+  if (m.options_.exploratoryCopro) {
+    const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
+    const uint32_t cpc = m.copro_.pc();
+    if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
+    else m.copro_.run(postBoot ? 0x400 : 0x4000);
+  }
   if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) m.serviceVirtualRemote();
 }
 // Fast mode, every instruction: remember the PC (exact only here) and make CP0 Count observable exactly like tickInstr does.
@@ -1542,6 +1583,11 @@ void Msd309Machine::interruptHook(uc_engine *, uint32_t n, void *p) {
           "engine exception boundary; instruction=" + hex(words[0]) + " next=" + hex(words[1]) +
               " v0=" + hex(m.cpu_.reg(UC_MIPS_REG_2)) + " ra=" + hex(m.cpu_.reg(UC_MIPS_REG_RA)) +
               " status=" + hex(m.cpu_.reg(UC_MIPS_REG_CP0_STATUS)));
+  {
+    char b[24];std::string r;
+    for (int i = 0; i < 32; ++i) { std::snprintf(b, sizeof b, "%s%08x", i ? " " : "", unsigned(m.cpu_.reg(UC_MIPS_REG_0 + i))); r += b; }
+    m.exceptionRegs_ = r;
+  }
   m.stop("CPU exception " + std::to_string(n), last);
 }
 // Code-identity guard for hot MMIO paths: the result of sha256(DRAM[phys, phys+size)) == expected, cached with the exact bytes it was
@@ -1566,6 +1612,10 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
     auto a = 0x1f000000 + uint32_t(off);
     auto pc = m.guestPc();
     if (a >= 0x1f206e00 && a < 0x1f206f00 && !m.riu_.atvStations.empty()) m.vbiFeed();
+    if (m.riu_.irPeriodMode() && m.riu_.irPeriodsQueued() && m.dispatches_ >= m.irNextIrq_ && !(m.riu_.fiqPending[1] & (1u << 27))) {
+      // HYPOTHESIS: the IR block raises FIQ 59 (the ISR 80576AF4 is attached to hardware line 0x3B) once per measured period; ~1.5 ms between edges.
+      m.riu_.fiqRaise(59); m.irNextIrq_ = m.dispatches_ + 100000;
+    }
     if (m.options_.exploratoryDtvDemod) m.mvdTick();
     // EXPLORATORY DTV mode: the MPEG video decoder's own RISC is not emulated; its command register 0x1101 (1F202201) reports bit1
     // "command done", which the original driver polls up to 2000 times per command (80513C5C). No decoded picture is implied.
@@ -1577,8 +1627,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
     if (m.options_.exploratoryDtvDemod && a == 0x1f225cb0 && m.mvdPlaying_ && m.riu_.dtvLockedMux() >= 0) return uint64_t(m.riu_.liveGet(a) | 0x01);
     { static const bool mvdLog = std::getenv("MANTA_MVD_LOG") != nullptr; if (mvdLog && a >= 0x1f202202 && a < 0x1f202240) std::fprintf(stderr, "MR %08x %u %08x %08x\n", a, n, unsigned(m.riu_.liveGet(a)), pc); }
     if(m.options_.explorePmNonresumeBranch && pc==0x80404bf4 && a==0x1f001cd1 && n==1){
-      std::vector<uint8_t> helper(28);m.cpu_.read(0x00404bec,helper.data(),helper.size());
-      if(sha256(helper)=="4405618c6483bb6fc54e12c7132b4713b570cea7f827f6452f0220338bef708c" &&
+      if(cachedCodeMatches(m.dramBacking_,0x00404bec,28,"4405618c6483bb6fc54e12c7132b4713b570cea7f827f6452f0220338bef708c",m.options_.nativeCpu) &&
          m.pmActivityScenario_.arm(pc,a,n,m.cpu_.reg(UC_MIPS_REG_RA),m.riu_.knownBits(a,n))){
         m.preservedBits_.seed(2,1,0,[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
@@ -1598,13 +1647,25 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
         m.riu_.prepareRmw(a, 0);   // identity write-back of an unknown register byte: nothing becomes known
     }
     if (m.options_.symbolicInit) {
-      uint32_t words[8]{};
-      m.cpu_.read(pc & 0x1fffffff, words, sizeof(words));
-      if(auto consumed=immediateReadMask(words))m.riu_.prepareMaskedRead(a,*consumed);
+      if (m.options_.nativeCpu) {
+        struct IrmCache { uint32_t pc = 0, mask = 0; bool has = false, valid = false; };
+        static std::array<IrmCache, 1024> irmCache{};
+        auto& c = irmCache[(pc >> 2) & 1023u];
+        if (!c.valid || c.pc != pc) {
+          uint32_t words[8]{};
+          m.cpu_.read(pc & 0x1fffffff, words, sizeof(words));
+          auto consumed = immediateReadMask(words);
+          c.pc = pc; c.has = consumed.has_value(); c.mask = consumed.value_or(0); c.valid = true;
+        }
+        if (c.has) m.riu_.prepareMaskedRead(a, c.mask);
+      } else {
+        uint32_t words[8]{};
+        m.cpu_.read(pc & 0x1fffffff, words, sizeof(words));
+        if(auto consumed=immediateReadMask(words))m.riu_.prepareMaskedRead(a,*consumed);
+      }
     }
     if(m.options_.exploratoryAvdHostResetEmpty && pc==0x805032a0 && a==0x1f206bb8 && n==1){
-      std::vector<uint8_t> helper(256);m.cpu_.read(0x0050328c,helper.data(),helper.size());
-      if(sha256(helper)!="926aa44601025abeca5733f2e3aed1b7437db476b6cff0e63e2609163ca1dfc5")
+      if(!cachedCodeMatches(m.dramBacking_,0x0050328c,256,"926aa44601025abeca5733f2e3aed1b7437db476b6cff0e63e2609163ca1dfc5",m.options_.nativeCpu))
         throw std::runtime_error("AVD original host-service identity mismatch");
       // The byte is copied before ANDI 0C, so the immediate-mask shortcut is
       // inapplicable. Retain every unknown field in the normal bit tracker;
@@ -1901,14 +1962,10 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
        pc==0x8051ef94 && a==0x1f2068a0 && n==1 && m.cpu_.reg(UC_MIPS_REG_RA)==0x8051d794){
       uint32_t parentReturn=0;
       m.cpu_.read((m.cpu_.reg(UC_MIPS_REG_SP)+0x14)&0x1fffffff,&parentReturn,4);
-      std::vector<uint8_t> caller(0xcc),wrapper(0x38),reader(0x24);
-      m.cpu_.read(0x0051ee70,caller.data(),caller.size());
-      m.cpu_.read(0x0051d770,wrapper.data(),wrapper.size());
-      m.cpu_.read(0x0051ef78,reader.data(),reader.size());
       if(parentReturn==0x8051eed0 &&
-         sha256(caller)=="d7e642fa2af8abcd87b7ab59cd1209da95b76eed7ee0517259cb1f07cdc84a02" &&
-         sha256(wrapper)=="bcb69c22ceada71fafe0906ad14cfeafa9411b7fb41a9996e266ae1bf147907a" &&
-         sha256(reader)=="f7baf2797d6b3e857d99128c6c11caba5dd4b109a0f7d794f680c0256587e104"){
+         cachedCodeMatches(m.dramBacking_,0x0051ee70,0xcc,"d7e642fa2af8abcd87b7ab59cd1209da95b76eed7ee0517259cb1f07cdc84a02",m.options_.nativeCpu) &&
+         cachedCodeMatches(m.dramBacking_,0x0051d770,0x38,"bcb69c22ceada71fafe0906ad14cfeafa9411b7fb41a9996e266ae1bf147907a",m.options_.nativeCpu) &&
+         cachedCodeMatches(m.dramBacking_,0x0051ef78,0x24,"f7baf2797d6b3e857d99128c6c11caba5dd4b109a0f7d794f680c0256587e104",m.options_.nativeCpu)){
         m.preservedBits_.seed(2,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
         m.event("deferred_pcmcia_initial_observation",a,n,0,
@@ -1917,8 +1974,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
     }
     if(m.options_.exploratoryScmiFormat>=0 && pc==0x805f8a28 && n==2 && m.riu_.scBank()==0x12 &&
        (a==0x1f205e08 || a==0x1f205f08)){
-      std::vector<uint8_t> code(0x80);m.cpu_.read(0x005f89d0,code.data(),code.size());
-      if(sha256(code)=="62ec998080b3026dbcb7560f699b09e9bfd47d20a48cbf028a954f373dd10943"){
+      if(cachedCodeMatches(m.dramBacking_,0x005f89d0,0x80,"62ec998080b3026dbcb7560f699b09e9bfd47d20a48cbf028a954f373dd10943",m.options_.nativeCpu)){
         m.preservedBits_.seed(16,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
         m.event("guarded_scmi_format_read",a,n,m.riu_.knownBits(a,n),"original shared read routine; configured initial low byte only; unknown upper byte retains origin, first decision/address/foreign-device use stops");
@@ -1937,7 +1993,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(instruction>>26==37 && cachedCodeMatches(m.dramBacking_,0x005d671c,0x28a0,"2dd76c78083be436df9036c3acbfba69ac3eaaca53c2292a85dd8c4e04d50ca3",m.options_.nativeCpu)) {
         m.preservedBits_.seed((instruction>>16)&31,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_tsp_hal_observation",a,n,0,"INVALID observation in SHA-verified original HAL; preserved bits may only restore to same origin; no unknown status or hardware read side effect validated");
+        if (!m.options_.fastMmio) m.event("deferred_tsp_hal_observation",a,n,0,"INVALID observation in SHA-verified original HAL; preserved bits may only restore to same origin; no unknown status or hardware read side effect validated");
       }
     }
     if(m.options_.candidateTsp && m.options_.symbolicInit && m.options_.deferDiagnosticReads &&
@@ -1947,7 +2003,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(count),std::end(count),std::begin(actual))) {
         m.preservedBits_.seed(3,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_tsp_count_dummy",a,n,0,"INVALID unused paired low read; occupancy comes only from modeled high count bits");
+        if (!m.options_.fastMmio) m.event("deferred_tsp_count_dummy",a,n,0,"INVALID unused paired low read; occupancy comes only from modeled high count bits");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && n==2 &&
@@ -1975,7 +2031,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(route),std::end(route),std::begin(actual)) && instruction>>26==37) {
         m.preservedBits_.seed((instruction>>16)&31,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_tsp_route_configuration",a,n,0,"INVALID stock strided filter-route RMW snapshot; only unchanged origin/bit restoration allowed; no live TSP input inferred");
+        if (!m.options_.fastMmio) m.event("deferred_tsp_route_configuration",a,n,0,"INVALID stock strided filter-route RMW snapshot; only unchanged origin/bit restoration allowed; no live TSP input inferred");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && n==2 &&
@@ -1989,7 +2045,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
         unsigned target=a==0x1f202bfc?2:3;
         m.preservedBits_.seed(target,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_tsp_irq_mask",a,n,0,"INVALID original strided IRQ-mask configuration snapshot; ignored high pre-reads and same-halfword restore only; no TSP interrupt/ready response supplied");
+        if (!m.options_.fastMmio) m.event("deferred_tsp_irq_mask",a,n,0,"INVALID original strided IRQ-mask configuration snapshot; ignored high pre-reads and same-halfword restore only; no TSP interrupt/ready response supplied");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && n==2 && a==0x1f203ffc &&
@@ -2003,7 +2059,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(writer32),std::end(writer32),std::begin(actual))) {
         m.preservedBits_.seed(2,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_gop_write32_selector",a,n,0,"INVALID IRQ/ACK flags retained by original 32-bit banked writer; only known selector nibble reaches comparison");
+        if (!m.options_.fastMmio) m.event("deferred_gop_write32_selector",a,n,0,"INVALID IRQ/ACK flags retained by original 32-bit banked writer; only known selector nibble reaches comparison");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && pc==0x8053a198 &&
@@ -2016,7 +2072,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(leaf),std::end(leaf),std::begin(actual))) {
         m.preservedBits_.seed(4,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_gop_scaler_control",a,n,0,"INVALID original GOP scaler snapshot; original masks retain known fields only for decisions, unchanged unknown fields may restore to the same origin");
+        if (!m.options_.fastMmio) m.event("deferred_gop_scaler_control",a,n,0,"INVALID original GOP scaler snapshot; original masks retain known fields only for decisions, unchanged unknown fields may restore to the same origin");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && n==2 && a==0x1f203ffc &&
@@ -2030,7 +2086,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(writer),std::end(writer),std::begin(actual))) {
         m.preservedBits_.seed(2,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_gop_selector_restore",a,n,0,"INVALID IRQ/ACK fields preserved by original masked bank write; only known low nibble reaches bank comparison");
+        if (!m.options_.fastMmio) m.event("deferred_gop_selector_restore",a,n,0,"INVALID IRQ/ACK fields preserved by original masked bank write; only known low nibble reaches bank comparison");
       }
     }
     if(m.options_.symbolicInit && m.options_.deferDiagnosticReads && n==2 &&
@@ -2040,15 +2096,20 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
         0x94a23ffc,0x3084000f,0x3063ffff,0x3042fff0,0x00822025,0x00031840,
         0xa4a43ffc,0x00651821,0x94640000,0xa4c40000,0x94a23ffc,0x3042fff0,0x00e21025,0xa4a23ffc};
       constexpr uint32_t tail[]={0x94430000,0x03e00008,0xa4c30000};
-      uint32_t actualSelector[18]{},actualTail[3]{};
-      m.cpu_.read(0x0053a1ac,actualSelector,sizeof(actualSelector));
-      m.cpu_.read(0x0053a204,actualTail,sizeof(actualTail));
-      if(std::equal(std::begin(selector),std::end(selector),std::begin(actualSelector)) &&
-         std::equal(std::begin(tail),std::end(tail),std::begin(actualTail))) {
+      static bool selectorCached = false, selectorOk = false;
+      if (!m.options_.nativeCpu || !selectorCached) {
+        uint32_t actualSelector[18]{},actualTail[3]{};
+        m.cpu_.read(0x0053a1ac,actualSelector,sizeof(actualSelector));
+        m.cpu_.read(0x0053a204,actualTail,sizeof(actualTail));
+        selectorOk = std::equal(std::begin(selector),std::end(selector),std::begin(actualSelector)) &&
+                     std::equal(std::begin(tail),std::end(tail),std::begin(actualTail));
+        if (m.options_.nativeCpu) selectorCached = true;
+      }
+      if(selectorOk) {
         unsigned target=(pc==0x8053a1dc)?4:(pc==0x8053a204)?3:2;
         m.preservedBits_.seed(target,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_gop_halfword_rmw",a,n,0,"INVALID original HAL bank/read sample; unused IRQ fields stay unknown; first unknown decision/address/new-device use remains guarded");
+        if (!m.options_.fastMmio) m.event("deferred_gop_halfword_rmw",a,n,0,"INVALID original HAL bank/read sample; unused IRQ fields stay unknown; first unknown decision/address/new-device use remains guarded");
       }
     }
     bool geInitCheck=false;
@@ -2065,7 +2126,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(expected),std::end(expected),std::begin(actual))) {
         m.preservedBits_.seed(4,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event(geInitCheck?"deferred_ge_init_check":"deferred_ge_context_sample",a,n,0,
+        if (!m.options_.fastMmio) m.event(geInitCheck?"deferred_ge_init_check":"deferred_ge_context_sample",a,n,0,
           geInitCheck?"INVALID unused live control fields retained through original GE_ReadReg; verified caller ANDI keeps only independently known VCmd enable bit":
           "INVALID original GE_ReadReg context sample; only unchanged origin/bit restore permitted, no enable/queue/draw state inferred");
       }
@@ -2079,7 +2140,7 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       if(std::equal(std::begin(expected),std::end(expected),std::begin(actual))) {
         m.preservedBits_.seed(2,n,m.riu_.knownBits(a,n),[&](unsigned b){return m.riu_.controlByteKey(a+b);});
         m.riu_.prepareOpaqueRead(a);
-        m.event("deferred_comb_high_sample",a,n,0,"INVALID T4 high-byte workaround sample; masked field tracked, different-byte hardware use remains guarded");
+        if (!m.options_.fastMmio) m.event("deferred_comb_high_sample",a,n,0,"INVALID T4 high-byte workaround sample; masked field tracked, different-byte hardware use remains guarded");
       }
     }
     if (m.options_.symbolicInit && m.options_.deferDiagnosticReads &&
@@ -2103,16 +2164,16 @@ uint64_t Msd309Machine::mmioRead(uc_engine *, uint64_t off, unsigned n, void *p)
       }
       if ((op == 36 || op == 37) && rt && (overwritten || replaced)) {
         m.unknownObservations_.seed(rt);
-        m.event("discarded_timing_read", a, n, 0xa5,
+        if (!m.options_.fastMmio) m.event("discarded_timing_read", a, n, 0xa5,
                 "INVALID timing latch observation: original next instruction overwrites value or register; first other use stops");
         return n == 1 ? 0xa5 : 0xa5a5;
       }
     }
-    if (m.options_.deferDiagnosticReads && m.riu_.knownBits(a, n) != 0xffff &&
-        m.proveDiagnosticCache(pc, a, n)) {
+    if (m.options_.deferDiagnosticReads && m.proveDiagnosticCache(pc, a, n) &&
+        m.riu_.knownBits(a, n) != 0xffff) {
       m.unknownObservations_.seed(3);
       ++m.deferredReads_;
-      m.event("deferred_read", a, n, 0xa5a5,
+      if (!m.options_.fastMmio) m.event("deferred_read", a, n, 0xa5a5,
               "INVALID unknown diagnostic observation; original guest may cache it, first "
               "consumption stops");
       return 0xa5a5;
@@ -2242,13 +2303,31 @@ uint32_t Msd309Machine::proveImmediateRmw(uint32_t pc, uint32_t address, unsigne
   rmwIdentity_ = false;
   if ((pc < 0x803b0180 || pc >= 0x806b8ce0) && (pc < 0xbfc00000 || pc >= 0xbfc02c60))
     return 0;
-  uint32_t w;
-  cpu_.read(pc & 0x1fffffff, &w, 4);
+  struct NonRmwEntry { uint32_t pc = 0; unsigned width = 0; bool valid = false; };
+  static std::array<NonRmwEntry, 1024> nonRmwCache{};
+  if (options_.nativeCpu) {
+    const auto& ce = nonRmwCache[(pc >> 2) & 1023u];
+    if (ce.valid && ce.pc == pc && ce.width == width) return 0;
+  }
+  auto readCode4 = [&](uint32_t paddr, uint32_t& out) {
+    if (options_.nativeCpu && uint64_t(paddr) + 4 <= dramBacking_.size()) {
+      std::memcpy(&out, dramBacking_.data() + paddr, 4);
+      return;
+    }
+    cpu_.read(paddr, &out, 4);
+  };
+  uint32_t w = 0;
+  readCode4(pc & 0x1fffffff, w);
   auto op = w >> 26;
-  if (op != 36 && op != 37 && op != 35)
+  if (op != 36 && op != 37 && op != 35) {
+    if (options_.nativeCpu) nonRmwCache[(pc >> 2) & 1023u] = {pc, width, true};
     return 0;
-  if ((op == 36 ? 1u : op == 37 ? 2u : 4u) != width)
+  }
+  if ((op == 36 ? 1u : op == 37 ? 2u : 4u) != width) {
+    if (options_.nativeCpu) nonRmwCache[(pc >> 2) & 1023u] = {pc, width, true};
     return 0;
+  }
+  bool sawDynamicBranch = false;
   auto sampled = (w >> 16) & 31;
   uint32_t dependent[32]{};
   uint32_t values[32]{};
@@ -2258,7 +2337,7 @@ uint32_t Msd309Machine::proveImmediateRmw(uint32_t pc, uint32_t address, unsigne
   bool changed = false, independentSpill=false;
   uint32_t proofPc=pc+4, jumpAfterDelay=0;
   for (unsigned i = 1; i <= 12; ++i) {
-    cpu_.read(proofPc & 0x1fffffff, &w, 4);
+    readCode4(proofPc & 0x1fffffff, w);
     auto instructionPc=proofPc;
     bool delaySlot=jumpAfterDelay!=0;
     if(jumpAfterDelay) { proofPc=jumpAfterDelay; jumpAfterDelay=0; }
@@ -2273,6 +2352,7 @@ uint32_t Msd309Machine::proveImmediateRmw(uint32_t pc, uint32_t address, unsigne
     } else if((op==4 || op==5) && !dependent[rs] && !dependent[rt] &&
               !unknownObservations_.registerUnknown(rs) && !unknownObservations_.registerUnknown(rt) &&
               !preservedBits_.mask(rs) && !preservedBits_.mask(rt)) {
+      sawDynamicBranch = true;
       // Original 805FDC44 branches on its independently known enable arg.
       // Analyze that selected path INCLUDING its architectural delay slot.
       // A comparison involving sampled MMIO bits never qualifies.
@@ -2341,6 +2421,7 @@ uint32_t Msd309Machine::proveImmediateRmw(uint32_t pc, uint32_t address, unsigne
       auto rd = (w >> 11) & 31;
       values[rd] = ~(values[rs] | values[rt]); dependent[rd] = 0;
     } else if ((op == 35 || op == 36 || op == 37) && !dependent[rs] && rt != 0) {
+      sawDynamicBranch = true;
       // An independent RAM callback-pointer load may occur inside a device
       // RMW. It neither consumes nor defines the sampled register bits.
       if(independentSpill)return 0; // never simulate a load using stale pre-spill RAM
@@ -2383,9 +2464,12 @@ uint32_t Msd309Machine::proveImmediateRmw(uint32_t pc, uint32_t address, unsigne
       // constant. When no bit is defined every stored bit is the sampled bit itself: an identity write-back, not a decision.
       if (!(full & ~dependent[rt]) && (dependent[rt] & full) == full) rmwIdentity_ = true;
       return full & ~dependent[rt];
-    } else
+    } else {
+      if (options_.nativeCpu && !sawDynamicBranch) nonRmwCache[(pc >> 2) & 1023u] = {pc, width, true};
       return 0;
+    }
   }
+  if (options_.nativeCpu && !sawDynamicBranch) nonRmwCache[(pc >> 2) & 1023u] = {pc, width, true};
   return 0;
 }
 void Msd309Machine::mmioWrite(uc_engine *, uint64_t off, unsigned n, uint64_t v, void *p) {
@@ -2402,6 +2486,8 @@ void Msd309Machine::mmioWrite(uc_engine *, uint64_t off, unsigned n, uint64_t v,
       return;
     }
     m.riu_.write(a, n, uint32_t(v), pc, m.cpu_.reg(UC_MIPS_REG_3), m.virtualTime_.cycles(m.dispatches_));
+    // HYPOTHESIS (Blaupunkt OKbin scan start, 2026-12-06): releasing the demodulator MCU reset (0x1F206900 written 0, original 805DEDE8 after asserting 1)
+    // lets the internal DVB MCU boot; its mailbox command byte (0x1F224C00) then reads 0xFF (idle/acknowledged) - the value 805E24E0 polls for.
     if (m.options_.exploratoryDtvDemod && a == 0x1f206905 && n == 1 && (v & 0xff) == 2) m.dtvMailbox();
     if (m.options_.exploratoryDtvDemod && a == 0x1f202204 && n == 1) m.mvdCommand(uint8_t(v));
     if (m.options_.exploratoryDtvDemod && a == 0x1f202200 && n == 1 && (v & 4)) m.riu_.irqClear(3);   // original ISR ack (80513418)
@@ -2612,9 +2698,7 @@ std::vector<GopLayer> Msd309Machine::collectGopLayers() const {
   if (options_.gopSurface.on) {
     // EXPLORATORY: the other-board firmware programs a GOP register block this model does not decode; present its drawn OSD surface as a layer
     // (ARGB1555 assumed, centred on the 1920x1080 canvas). Not a verified display window.
-    const auto& s0 = options_.gopSurface;
-    auto s = s0;
-    if (s.addrReg) s.address = riu_.registerPairAddress16(s.addrReg);
+    auto s = currentGopSurface();
     uint64_t size = uint64_t(s.pitch) * s.height;
     if (s.address && uint64_t(s.address) + size <= dramBacking_.size()) {
       GopLayer l;
@@ -2691,6 +2775,19 @@ void Msd309Machine::vbiFeed() {
 // cmd 4) puts the register address in 0x1F224C04/C01, data in C05, the command in C00 (1 read, 2 write, 4 write-other), rings the
 // doorbell 0x1F206905 = 2 and waits for C00 = 0xFF (255 polls), then reads C05. In the live profile the demodulator's own 8051 does
 // not run, so every request timed out. This model acknowledges at once and keeps a register file; lock status is in dtvLockValue().
+// EXPLORATORY: in register-driven mode (--exploratory-gop-surface rADDR:...) the firmware changes the OSD canvas between pages (first-install 952x700, scan 1280x684,
+// main TV 1360x768), so address, height and pitch are read from the same window-4 register block (+0x84/+0x88 address, +0xa0 height, +0xa4 pitch, 16-byte units).
+// HYPOTHESIS: width = pitch/2 (ARGB1555), true for all three pages seen. Falls back to the command-line geometry when the registers read as zero.
+Options::GopSurface Msd309Machine::currentGopSurface() const {
+  auto s = options_.gopSurface;
+  if (!s.addrReg) return s;
+  s.address = riu_.registerPairAddress16(s.addrReg);
+  const uint32_t base = s.addrReg - 0x84;
+  auto r16 = [&](uint32_t a) { return uint32_t(riu_.liveGet(a)) | uint32_t(riu_.liveGet(a + 1)) << 8; };
+  const uint32_t h = r16(base + 0xa0), p = r16(base + 0xa4) * 16;
+  if (h >= 16 && h <= 1080 && p >= 32 && p <= 7680 && !(p & 1)) { s.height = h; s.pitch = p; s.width = p / 2; }
+  return s;
+}
 void Msd309Machine::dtvMailbox() {
   const uint8_t cmd = riu_.liveGet(0x1f224c00);
   const uint16_t addr = uint16_t(riu_.liveGet(0x1f224c04) << 8 | riu_.liveGet(0x1f224c01));
@@ -2911,7 +3008,7 @@ void Msd309Machine::publishPreviewLive() const {
   if (!options_.previewStore) return;
   // Cheap change detector: FNV-1a over the geometry and guest bytes of every enabled GOP window plus the inputs of the exploratory planes. Pure
   // observation (reads guest RAM, writes nothing); an unchanged signature means the composed frame would be identical, so it is not recomposed.
-  if (options_.gopFrameHistory.empty() && !options_.exploratoryMvopPlane && !options_.offscreenInspector.size()) {
+  if (options_.gopFrameHistory.empty() && !options_.offscreenInspector.size()) {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (auto bank : {1u, 4u})
@@ -2929,9 +3026,8 @@ void Msd309Machine::publishPreviewLive() const {
         for (; i < size; ++i) mix(p[i]);
       }
     if (options_.gopSurface.on) {
-      auto s = options_.gopSurface;
-      if (s.addrReg) s.address = riu_.registerPairAddress16(s.addrReg);
-      mix(s.address);
+      auto s = currentGopSurface();
+      mix(s.address); mix(s.pitch); mix(s.height);
       uint64_t size = uint64_t(s.pitch) * s.height;
       if (uint64_t(s.address) + size <= dramBacking_.size()) {
         const uint8_t* p = dramBacking_.data() + s.address;
@@ -2939,9 +3035,22 @@ void Msd309Machine::publishPreviewLive() const {
         for (; i + 8 <= size; i += 8) { uint64_t w; std::memcpy(&w, p + i, 8); mix(w); }
       }
     }
-    if (!options_.videoPlane.empty() && dramBacking_.size() > 0x006fbd85) mix(dramBacking_[0x006fbd85]);
+    if (!options_.videoPlane.empty() && dramBacking_.size() > 0x006fbd85) { mix(dramBacking_[0x006fbd85]); mix(dramBacking_[0x006f8f8c]); }
+    if (options_.exploratoryMvopPlane) {
+      mix(copro_.jpd.completed); mix(riu_.geYuvStretches);
+      auto rd16=[&](uint32_t a,uint32_t& v){uint8_t lo=0,hi=0;if(!riu_.coproPeekByte(a,lo))return false;if(!riu_.coproPeekByte(a+1,hi))hi=0;v=lo|(uint32_t(hi)<<8);return true;};
+      uint32_t b0=0,b1=0,w=0,h=0;
+      if(rd16(0x1f202884u,b0)&&rd16(0x1f202888u,b1)&&rd16(0x1f202894u,w)&&rd16(0x1f202898u,h)&&w>=16&&w<=4096&&h>=16&&h<=2160){
+        uint64_t base=(uint64_t(b0)|(uint64_t(b1)<<16))*8,sz=uint64_t(w)*h*2;
+        mix(base); mix(w); mix(h);
+        if(base+sz<=dramBacking_.size()){
+          const uint8_t* p=dramBacking_.data()+base;
+          for(uint64_t k=0;k<sz;k+=4096) mix(p[k]);
+        }
+      }
+    }
     mix(riu_.geBlendCopies); mix(riu_.geI2Glyphs); mix(riu_.geUniformStretches);
-    if (riu_.inputTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0) {   // EXPLORATORY input picture: signal, picture and the firmware registers that place it
+    if (riu_.inputTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0 || options_.exploratoryMvopPlane) {   // EXPLORATORY input/MVOP picture: signal, picture and the firmware registers that place it
       { double off = 0; int st = riu_.atvLockedStation(&off); mix(uint64_t(st + 1)); if (st >= 0) { mix(std::hash<std::string>{}(riu_.atvStations[size_t(st)].picture)); mix(uint64_t(int64_t(off * 1000)));
         mix(dispatches_ >> 22); } }   // the interference changes from frame to frame
       const auto& t = riu_.inputTiming;
@@ -2987,28 +3096,91 @@ void Msd309Machine::publishPreview() const {
   if(riu_.geBlendCopies)frame.label+=" | EXPLORATORY GE blend-copy model in use (not Titania4 behavior)";
   if(riu_.geI2Glyphs)frame.label+=" | EXPLORATORY GE I2-glyph model in use (not Titania4 behavior)";
   if(riu_.geUniformStretches)frame.label+=" | EXPLORATORY GE uniform-stretch model in use (alpha semantics are a hypothesis, not Titania4 behavior)";
-  if(options_.exploratoryMvopPlane && !frame.empty()){
-    // EXPLORATORY, NOT verified: the original MVOP HAL (writes from 80545xxx) programs RIU 0x1F202884/88 = frame base / 8 (the guest's 1920x1080 YUV framebuffer),
-    // 0x1F202894 = width, 0x1F202898 = height (observed: 0x00646000 -> 0x03230000, 1904 x 1050 for the photo viewer). ASSUMPTIONS: packed YUV 4:2:2 (Y0 U Y1 V),
-    // pitch = width * 2, BT.601 full range, nearest scaling to the preview canvas; no enable bit is modelled, so a stale picture can show.
+  if(options_.exploratoryMvopPlane){
+    // EXPLORATORY, NOT verified: the original MVOP HAL (writes from 80545xxx) programs RIU 0x1F202884/88 = frame base / 8 (the guest's YUV framebuffer),
+    // 0x1F202894 = width, 0x1F202898 = height. Uses SC bank 0x10 reg 0x19 (mute) and regs 0x08..0x0B (display window relative to 0x04..0x07).
     auto rd16=[&](uint32_t a,uint32_t& v){uint8_t lo=0,hi=0;if(!riu_.coproPeekByte(a,lo))return false;if(!riu_.coproPeekByte(a+1,hi))hi=0;v=lo|(uint32_t(hi)<<8);return true;};   // ASSUMPTION: a never-written high byte reads 0 (the guest writes only the low byte of the base-high register)
+    auto w16m=[&](unsigned bank,unsigned reg,unsigned mask)->std::optional<unsigned>{auto l=riu_.scByte(bank,reg*4),h2=riu_.scByte(bank,reg*4+1);unsigned k=l.known|(unsigned(h2.known)<<8);if((k&mask)!=mask)return std::nullopt;return (l.value|(unsigned(h2.value)<<8))&mask;};
+    auto mute=w16m(0x10,0x19,0xffff);
     uint32_t b0=0,b1=0,w=0,h=0;
-    if(rd16(0x1f202884u,b0)&&rd16(0x1f202888u,b1)&&rd16(0x1f202894u,w)&&rd16(0x1f202898u,h) && w>=16 && w<=4096 && h>=16 && h<=2160){
-      uint64_t base=(uint64_t(b0)|(uint64_t(b1)<<16))*8,pitch=uint64_t(w)*2;
-      if(base+pitch*h<=dramBacking_.size()){
-        frame.planeBgra.assign(size_t(frame.width)*frame.height,0xff000000u);
-        for(uint32_t y=0;y<frame.height;++y){
-          uint32_t sy=std::min<uint64_t>(uint64_t(y)*h/frame.height,h-1);
-          for(uint32_t x=0;x<frame.width;++x){
-            uint32_t sx=std::min<uint64_t>(uint64_t(x)*w/frame.width,w-1);
-            const uint8_t* p=dramBacking_.data()+base+sy*pitch+uint64_t(sx&~1u)*2;
-            double Y=(sx&1)?p[2]:p[0],U=p[1]-128.0,V=p[3]-128.0;
-            auto c=[](double d){return uint32_t(d<0?0:d>255?255:d+0.5);};
-            frame.planeBgra[size_t(y)*frame.width+x]=0xff000000u|(c(Y+1.402*V)<<16)|(c(Y-0.344136*U-0.714136*V)<<8)|c(Y+1.772*U);
+    uint64_t base=0;
+    bool hasMvop = !(mute && (*mute&1)!=0) && rd16(0x1f202884u,b0)&&rd16(0x1f202888u,b1)&&rd16(0x1f202894u,w)&&rd16(0x1f202898u,h) && w>=16 && w<=4096 && h>=16 && h<=2160;
+    if(hasMvop){
+      base=(uint64_t(b0)|(uint64_t(b1)<<16))*8;
+      // Latch bootLogoDone_ the instant the first GOP OSD window opens after the boot logo;
+      // never show the stale boot logo again unless a new JPD decode (e.g. USB Photo Viewer) occurs!
+      if(base==0x03230000ull && w==1920 && h==1080){
+        if(!bootLogoDone_ && copro_.jpd.completed >= 1 && !frame.empty()){
+          size_t visibleOsd = 0;
+          for(size_t i = 0; i < frame.covered.size(); i += 4)
+            if(frame.covered[i] && (frame.bgra[i] & 0x00ffffffu) != 0u && ++visibleOsd > 64) break;
+          if(visibleOsd > 64){
+            bootLogoDone_ = true;
+            bootLogoJpdCount_ = copro_.jpd.completed;
+            if (options_.exploratoryDtvDemod && options_.exploratoryCopro) {
+              auto& r = const_cast<Riu&>(riu_);
+              for (auto [addr, msk] : std::array<std::pair<uint32_t, unsigned>, 3>{{{0x1f206700u, 0x01u}, {0x1f206728u, 0xffu}, {0x1f206729u, 0xffu}}}) {
+                try { r.addHypothesisBits(addr, msk, 0, -1, false, false, true); } catch (...) {}
+              }
+            }
+          } else {
+            // Blank/black cleared GOP window before SCART OSD is drawn: don't hide the MVOP boot logo behind it
+            std::fill(frame.covered.begin(), frame.covered.end(), 0u);
           }
         }
-        { uint64_t hsh=1469598103934665603ull; for(size_t k=0;k<frame.planeBgra.size();k+=61)hsh=(hsh^frame.planeBgra[k])*1099511628211ull; frame.checksum^=hsh; }   // plane content counts as a distinct frame state
-        frame.label+=" | EXPLORATORY MVOP VIDEO PLANE "+hex(base)+" "+std::to_string(w)+"x"+std::to_string(h)+" (YUV422 assumed; not verified panel output)";
+        if(bootLogoDone_ && copro_.jpd.completed <= bootLogoJpdCount_) hasMvop = false;
+      }
+    }else if(!bootLogoDone_ && copro_.jpd.completed>0 && riu_.geYuvStretches>0 && frame.empty() && dramBacking_.size()>=0x03230000ull+1920ull*1068ull*2ull){
+      // Native DISPLAY_LOGO framebuffer before MVOP registers are programmed
+      base=0x02D00000ull; w=1920; h=1068;
+      hasMvop=true;
+    }
+    if(hasMvop){
+      uint64_t pitch=uint64_t(w)*2;
+      if(base+pitch*h<=dramBacking_.size()){
+        if(frame.empty()){
+          frame.width=1360; frame.height=768;
+          frame.bgra.assign(size_t(frame.width)*frame.height,0u);
+          frame.covered.assign(size_t(frame.width)*frame.height,0u);
+          frame.label="MVOP VIDEO PLANE (boot logo)";
+        }
+        auto phs=w16m(0x10,0x04,0xfff),phe=w16m(0x10,0x05,0xfff),pvs=w16m(0x10,0x06,0xfff),pve=w16m(0x10,0x07,0xfff);
+        auto dhs=w16m(0x10,0x08,0xfff),dhe=w16m(0x10,0x09,0xfff),dvs=w16m(0x10,0x0a,0xfff),dve=w16m(0x10,0x0b,0xfff);
+        bool fullPanel=true;
+        int dx0=0,dx1=int(frame.width)-1,dy0=0,dy1=int(frame.height)-1;
+        if(phs&&phe&&pvs&&pve&&*phe>*phs&&*pve>*pvs&&dhs&&dhe&&dvs&&dve&&*dhe>*dhs&&*dve>*dvs){
+          const double panelW=*phe-*phs+1, panelH=*pve-*pvs+1;
+          const double rx0=double(int(*dhs)-int(*phs))/panelW, rx1=double(int(*dhe)-int(*phs)+1)/panelW;
+          const double ry0=double(int(*dvs)-int(*pvs))/panelH, ry1=double(int(*dve)-int(*pvs)+1)/panelH;
+          if(rx0>0.01 || rx1<0.99 || ry0>0.01 || ry1<0.99){
+            fullPanel=false;
+            dx0=std::clamp(int(rx0*frame.width),0,int(frame.width)-1);
+            dx1=std::clamp(int(rx1*frame.width)-1,dx0,int(frame.width)-1);
+            dy0=std::clamp(int(ry0*frame.height),0,int(frame.height)-1);
+            dy1=std::clamp(int(ry1*frame.height)-1,dy0,int(frame.height)-1);
+          }
+        }
+        if(fullPanel && options_.gopFrameHistory.empty() && options_.previewStore && (w&1)==0){
+          frame.planeYuvW=w; frame.planeYuvH=h;
+          frame.planeYuv422.assign(dramBacking_.data()+base, dramBacking_.data()+base+pitch*h);
+          uint64_t hsh=1469598103934665603ull; for(size_t k=0;k<frame.planeYuv422.size();k+=122)hsh=(hsh^frame.planeYuv422[k])*1099511628211ull; frame.checksum^=hsh;
+          frame.label+=" | EXPLORATORY MVOP VIDEO PLANE "+hex(base)+" "+std::to_string(w)+"x"+std::to_string(h)+" (YUV422 GPU shader; not verified panel output)";
+        }else{
+          frame.planeBgra.assign(size_t(frame.width)*frame.height,0xff000000u);
+          const uint32_t dw=uint32_t(dx1-dx0+1), dh=uint32_t(dy1-dy0+1);
+          for(int y=dy0;y<=dy1;++y){
+            uint32_t sy=std::min<uint64_t>(uint64_t(y-dy0)*h/dh,h-1);
+            for(int x=dx0;x<=dx1;++x){
+              uint32_t sx=std::min<uint64_t>(uint64_t(x-dx0)*w/dw,w-1);
+              const uint8_t* p=dramBacking_.data()+base+sy*pitch+uint64_t(sx&~1u)*2;
+              double Y=(sx&1)?p[2]:p[0],U=p[1]-128.0,V=p[3]-128.0;
+              auto c=[](double d){return uint32_t(d<0?0:d>255?255:d+0.5);};
+              frame.planeBgra[size_t(y)*frame.width+size_t(x)]=0xff000000u|(c(Y+1.402*V)<<16)|(c(Y-0.344136*U-0.714136*V)<<8)|c(Y+1.772*U);
+            }
+          }
+          { uint64_t hsh=1469598103934665603ull; for(size_t k=0;k<frame.planeBgra.size();k+=61)hsh=(hsh^frame.planeBgra[k])*1099511628211ull; frame.checksum^=hsh; }   // plane content counts as a distinct frame state
+          frame.label+=" | EXPLORATORY MVOP VIDEO PLANE "+hex(base)+" "+std::to_string(w)+"x"+std::to_string(h)+" (YUV422 assumed; not verified panel output)";
+        }
       }
     }
   }
@@ -3024,6 +3196,16 @@ void Msd309Machine::publishPreview() const {
     }
     { uint64_t hsh=1469598103934665603ull; for(size_t k=0;k<frame.planeBgra.size();k+=61)hsh=(hsh^frame.planeBgra[k])*1099511628211ull; frame.checksum^=hsh; }
     frame.label+=" | EXPLORATORY ATV PICTURE: generated PAL colour bars decoded by a host-side decoder model, stretched; NOT scaler/panel output";
+  }
+  if(options_.previewStore && !options_.videoPlane.empty() && !frame.empty() && (frame.width<1360 || frame.height<768)){
+    constexpr uint32_t CW=1360,CH=768;
+    const uint32_t nw=std::max(frame.width,CW),nh=std::max(frame.height,CH);
+    std::vector<uint32_t> b(size_t(nw)*nh,0u); std::vector<uint8_t> c(size_t(nw)*nh,0);
+    for(uint32_t y=0;y<frame.height;++y){
+      std::memcpy(&b[size_t(y)*nw],&frame.bgra[size_t(y)*frame.width],size_t(frame.width)*4);
+      std::memcpy(&c[size_t(y)*nw],&frame.covered[size_t(y)*frame.width],size_t(frame.width));
+    }
+    frame.bgra=std::move(b);frame.covered=std::move(c);frame.width=nw;frame.height=nh;
   }
   if(riu_.inputTiming.on || riu_.atvLockedStation()>=0 || riu_.dtvLockedMux()>=0){
     // the picture covers the whole panel, also when no OSD window is enabled: grow the frame to the OSD canvas (1360x768, the ZUI's coordinate space)
@@ -3042,8 +3224,8 @@ void Msd309Machine::publishPreview() const {
     // ATV (docs/atv-tuner-model.md): the picture of the station the tuner is locked to, through the same scaler/colour path; interference below.
     double atvOff=0; const int atvSt=riu_.inputTiming.on?-1:riu_.atvLockedStation(&atvOff);
     const int dtvMx=(riu_.inputTiming.on||atvSt>=0)?-1:riu_.dtvLockedMux();
-    const std::string wantPicture = atvSt>=0 ? riu_.atvStations[size_t(atvSt)].picture : dtvMx>=0 ? riu_.dtvMuxes[size_t(dtvMx)].picture : options_.exploratoryInputPicture;
-    if(dtvMx>=0 && dtvVideo_){   // DTV: only what the MVD output model decoded from the stream; black until the first picture
+    const std::string wantPicture = atvSt>=0 ? riu_.atvStations[size_t(atvSt)].picture : (dtvMx>=0 && !options_.exploratoryInputPicture.empty()) ? options_.exploratoryInputPicture : dtvMx>=0 ? riu_.dtvMuxes[size_t(dtvMx)].picture : options_.exploratoryInputPicture;
+    if(dtvMx>=0 && dtvVideo_ && options_.exploratoryInputPicture.empty()){   // DTV: MVD decoded video unless user selected an explicit DTV picture
       dtvVideo_->advance(virtualTime_.cycles(dispatches_));
       if(dtvVideo_->hasPicture()){ if(dtvVideoShown_!=dtvVideo_->serial()){ inputPicture_=dtvVideo_->picture(); dtvVideoShown_=dtvVideo_->serial(); } }
       else if(loadedPicture_!="black"){ inputPicture_.width=720; inputPicture_.height=576; inputPicture_.bgra.assign(size_t(720)*576,0xff000000u); dtvVideoShown_=0; }
@@ -3136,8 +3318,15 @@ void Msd309Machine::publishPreview() const {
     if(options_.videoPlane=="setting"){
       blue=false;why="setting: guest Blue Screen setting unreadable -> black";
       constexpr uint32_t setting=0x006fbd85;
+      constexpr uint32_t inputSrcAddr=0x006f8f8c;
       if(flash_.stockDigest()=="471e1f1c284e3c0fc9af68be0d8a79d0d635e0a1cca31066cd1e6df91e406d83" && dramBacking_.size()>setting && !preservedBits_.memoryUnknown(setting) && !unknownObservations_.bytes().contains(setting)){
-        blue=(dramBacking_[setting]&0x10)!=0;why=std::string("setting: guest Blue Screen ")+(blue?"On -> blue":"Off -> black");
+        uint32_t srcType=0;
+        if(dramBacking_.size()>=inputSrcAddr+4) std::memcpy(&srcType, dramBacking_.data()+inputSrcAddr, 4);
+        if(srcType==34u || srcType==36u){
+          blue=false;why="setting: USB storage mode -> black";
+        }else{
+          blue=(dramBacking_[setting]&0x10)!=0;why=std::string("setting: guest Blue Screen ")+(blue?"On -> blue":"Off -> black");
+        }
       }
     }
     frame.planeActive=true;frame.planeRgb=blue?0x000000ffu:0u;
@@ -3438,6 +3627,7 @@ std::string Msd309Machine::summary() const {
     }
     s<<"\n  ]";
   }
+  if(riu_.irPeriodMode())s<<",\n  \"ir_period_reads\": "<<riu_.irPeriodReads()<<",\n  \"ir_periods_consumed\": "<<riu_.irPeriodsConsumed();
   if(options_.exploratoryPmIrRptLatch)s<<",\n  \"exploratory_pm_ir_rpt_latch\": true";
   if(options_.candidatePmIrFifo)s<<",\n  \"pm_ir_fifo_pops\": "<<riu_.pmIrFifo().pops()<<",\n  \"pm_ir_fifo_received\": "<<riu_.pmIrFifo().received();
   if(!irLog_.empty()){
@@ -3450,6 +3640,20 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryAvdNoise>=0)s<<",\n  \"exploratory_avd_noise_constant\": "<<options_.exploratoryAvdNoise<<",\n  \"exploratory_avd_noise_reads\": "<<riu_.avdNoiseReads();
   if(options_.exploratoryAvdHtotal>=0)s<<",\n  \"exploratory_avd_htotal_constant\": "<<options_.exploratoryAvdHtotal<<",\n  \"exploratory_avd_htotal_reads\": "<<riu_.avdHtotalReads();
+  if(!tlbInstalls_.empty()){s<<",\n  \"guest_tlb_installs\": [";bool f=true;for(auto&t:tlbInstalls_){char b[160];std::snprintf(b,sizeof b,"%s\"idx=%u hi=%08x lo0=%08x lo1=%08x mask=%08x\"",f?"":",",unsigned(t.index),unsigned(t.entryHi),unsigned(t.entryLo0),unsigned(t.entryLo1),unsigned(t.pageMask));s<<b;f=false;}s<<"]";}
+  if(!pcLogHits_.empty()){s<<",\n  \"pc_log_hits\": [";bool f=true;for(auto&h:pcLogHits_){s<<(f?"":",")<<'"'<<h<<'"';f=false;}s<<"]";}
+  if(!exceptionRegs_.empty())s<<",\n  \"cpu_exception_regs_r0_r31\": \""<<exceptionRegs_<<"\"";
+  if(!pcSamples_.empty()){
+    std::vector<std::pair<uint64_t,uint32_t>> top;std::unordered_map<uint32_t,uint64_t> region;uint64_t total=0;
+    for(auto& [pc,n]:pcSamples_){top.push_back({n,pc});region[pc&~0xffu]+=n;total+=n;}
+    std::sort(top.rbegin(),top.rend());
+    std::vector<std::pair<uint64_t,uint32_t>> reg;for(auto& [r,n]:region)reg.push_back({n,r});std::sort(reg.rbegin(),reg.rend());
+    s<<",\n  \"pc_samples_total\": "<<total<<",\n  \"pc_samples_top_pcs\": [";
+    for(size_t i=0;i<top.size()&&i<40;++i)s<<(i?", ":"")<<"[\""<<hex(top[i].second)<<"\", "<<top[i].first<<"]";
+    s<<"],\n  \"pc_samples_top_regions256\": [";
+    for(size_t i=0;i<reg.size()&&i<40;++i)s<<(i?", ":"")<<"[\""<<hex(reg[i].second)<<"\", "<<reg[i].first<<"]";
+    s<<"]";
+  }
   if(!riu_.guardedStretchDetail().empty())s<<",\n  \"ge_guarded_stretch_request\": \""<<riu_.guardedStretchDetail()<<"\"";
   if(!snapshotOptionDelta_.empty())s<<",\n  \"snapshot_option_delta\": \""<<snapshotOptionDelta_<<"\"";
   if(options_.stateDigest){

@@ -37,6 +37,8 @@ struct GopPreviewFrame {
   // EXPLORATORY presentation only (--exploratory-video-plane): colour shown where no guest graphics pixel exists. The emulator has no video
   // plane; when this is inactive the presenter shows the neutral checker. Never part of the checksum.
   std::vector<uint32_t> planeBgra;   // EXPLORATORY MVOP video plane (same size as bgra), 0xAARRGGBB; empty = none
+  std::vector<uint8_t> planeYuv422;  // EXPLORATORY packed Y0 U Y1 V video plane (decoded on GPU when available)
+  uint32_t planeYuvW = 0, planeYuvH = 0;
   bool planeActive = false;
   uint32_t planeRgb = 0;         // 0x00RRGGBB
   uint64_t checksum = 0;         // FNV-1a over the BGRA words (deterministic)
@@ -87,36 +89,62 @@ inline GopPreviewFrame composeGopPreview(std::vector<GopLayer>& layers, uint32_t
     const uint32_t left=uint32_t((uint64_t(l.x)<<12)/l.scaleStepX),top=uint32_t((uint64_t(l.y)<<12)/l.scaleStepY);
     const uint32_t right=uint32_t(std::min<uint64_t>((uint64_t(l.x+l.width)<<12)/l.scaleStepX,w));
     const uint32_t bottom=uint32_t(std::min<uint64_t>((uint64_t(l.y+l.height)<<12)/l.scaleStepY,h));
-    for (uint32_t yy=top;yy<bottom;++yy)
-      for (uint32_t xx=left;xx<right;++xx) {
-        const auto sx=std::min(l.width-1,uint32_t((uint64_t(xx-left)*l.scaleStepX)>>12));
-        const auto sy=std::min(l.height-1,uint32_t((uint64_t(yy-top)*l.scaleStepY)>>12));
-        size_t src = size_t(sy) * l.pitch + size_t(sx) * (l.format==4?1:2);
-        uint32_t color;
-        if(l.format==4) {color=*l.palette[l.memory[src]];if(l.indexedOpaque)color|=0xff000000u;}
-        else color=argb1555ToBgra(uint16_t(l.memory[src] | (l.memory[src+1]<<8)));
-        if (!(color & 0xff000000u) || (blackKey && !blackKeyEdgeOnly && !(color & 0xffffffu))) continue;
-        size_t dst = size_t(yy) * w + xx;
-        f.bgra[dst] = color; f.covered[dst] = 1;
+    if (l.format == 6 && l.scaleStepX == 4096 && l.scaleStepY == 4096) {
+      const bool dropBlack = blackKey && !blackKeyEdgeOnly;
+      const uint32_t rowW = right - left;
+      for (uint32_t yy = top; yy < bottom; ++yy) {
+        const uint32_t sy = std::min(l.height - 1, yy - top);
+        const uint8_t* srcRow = l.memory.data() + size_t(sy) * l.pitch;
+        uint32_t* dstBgra = f.bgra.data() + size_t(yy) * w + left;
+        uint8_t* dstCov = f.covered.data() + size_t(yy) * w + left;
+        for (uint32_t dx = 0; dx < rowW; ++dx) {
+          const uint16_t raw = uint16_t(srcRow[dx * 2] | (srcRow[dx * 2 + 1] << 8));
+          if (!(raw & 0x8000u)) continue;
+          if (dropBlack && !(raw & 0x7fffu)) continue;
+          dstBgra[dx] = argb1555ToBgra(raw);
+          dstCov[dx] = 1;
+        }
       }
+    } else {
+      for (uint32_t yy=top;yy<bottom;++yy)
+        for (uint32_t xx=left;xx<right;++xx) {
+          const auto sx=std::min(l.width-1,uint32_t((uint64_t(xx-left)*l.scaleStepX)>>12));
+          const auto sy=std::min(l.height-1,uint32_t((uint64_t(yy-top)*l.scaleStepY)>>12));
+          size_t src = size_t(sy) * l.pitch + size_t(sx) * (l.format==4?1:2);
+          uint32_t color;
+          if(l.format==4) {color=*l.palette[l.memory[src]];if(l.indexedOpaque)color|=0xff000000u;}
+          else color=argb1555ToBgra(uint16_t(l.memory[src] | (l.memory[src+1]<<8)));
+          if (!(color & 0xff000000u) || (blackKey && !blackKeyEdgeOnly && !(color & 0xffffffu))) continue;
+          size_t dst = size_t(yy) * w + xx;
+          f.bgra[dst] = color; f.covered[dst] = 1;
+        }
+    }
   }
   // blackKeyEdgeOnly (EXPLORATORY HYPOTHESIS): opaque pure-black pixels are see-through only where they connect (4-neighbourhood, through black or uncovered
   // pixels) to the frame border, i.e. the cleared background around the OSD. Black that is enclosed by drawn pixels (menu panel interiors) stays opaque.
   if (blackKey && blackKeyEdgeOnly && w && h) {
-    auto passable = [&](size_t i) { return !f.covered[i] || !(f.bgra[i] & 0x00ffffffu); };
-    std::vector<uint8_t> seen(size_t(w) * h, 0);
+    const size_t nPix = size_t(w) * h;
+    const uint32_t* bgraP = f.bgra.data();
+    uint8_t* covP = f.covered.data();
+    auto passable = [&](size_t i) -> bool { return !covP[i] || !(bgraP[i] & 0x00ffffffu); };
+    std::vector<uint8_t> seen(nPix, 0);
     std::vector<uint32_t> stack;
-    auto push = [&](uint32_t x, uint32_t y) { size_t i = size_t(y) * w + x; if (!seen[i] && passable(i)) { seen[i] = 1; stack.push_back(uint32_t(i)); } };
+    stack.reserve(std::min<size_t>(nPix, 262144));
+    auto push = [&](uint32_t x, uint32_t y) {
+      const size_t i = size_t(y) * w + x;
+      if (!seen[i] && passable(i)) { seen[i] = 1; stack.push_back((y << 16) | x); }
+    };
     for (uint32_t x = 0; x < w; ++x) { push(x, 0); push(x, h - 1); }
     for (uint32_t y = 0; y < h; ++y) { push(0, y); push(w - 1, y); }
     while (!stack.empty()) {
-      uint32_t i = stack.back(); stack.pop_back();
-      uint32_t x = i % w, y = i / w;
-      f.covered[i] = 0;
-      if (x > 0) push(x - 1, y);
-      if (x + 1 < w) push(x + 1, y);
-      if (y > 0) push(x, y - 1);
-      if (y + 1 < h) push(x, y + 1);
+      const uint32_t xy = stack.back(); stack.pop_back();
+      const uint32_t x = xy & 0xffffu, y = xy >> 16;
+      const size_t i = size_t(y) * w + x;
+      covP[i] = 0;
+      if (x > 0) { const size_t j = i - 1; if (!seen[j] && passable(j)) { seen[j] = 1; stack.push_back(xy - 1); } }
+      if (x + 1 < w) { const size_t j = i + 1; if (!seen[j] && passable(j)) { seen[j] = 1; stack.push_back(xy + 1); } }
+      if (y > 0) { const size_t j = i - w; if (!seen[j] && passable(j)) { seen[j] = 1; stack.push_back(xy - 0x10000u); } }
+      if (y + 1 < h) { const size_t j = i + w; if (!seen[j] && passable(j)) { seen[j] = 1; stack.push_back(xy + 0x10000u); } }
     }
   }
   uint64_t hash = 1469598103934665603ull;

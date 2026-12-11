@@ -49,6 +49,15 @@ void Engine::calibrateDirectRegisters() {
   }
   for (int i = 1; i < 32; ++i) { uint32_t z = 0; check(uc_reg_write(handle, UC_MIPS_REG_0 + i, &z)); }
   if (found) gpr = const_cast<uint32_t *>(found);
+#elif defined(MANTA_NATIVE_RUNNER)
+  // uclite places gpr[33] at offset 0 of uc_struct; verify the pattern before enabling the direct view.
+  uint32_t pat[32]{};
+  for (int i = 1; i < 32; ++i) { pat[i] = 0xC0DE0000u + uint32_t(i) * 0x0101u; check(uc_reg_write(handle, UC_MIPS_REG_0 + i, &pat[i])); }
+  const auto *cand = reinterpret_cast<const uint32_t *>(handle);
+  bool ok = cand && cand[0] == 0;
+  for (int i = 1; i < 32 && ok; ++i) ok = cand[i] == pat[i];
+  for (int i = 1; i < 32; ++i) { uint32_t z = 0; check(uc_reg_write(handle, UC_MIPS_REG_0 + i, &z)); }
+  if (ok) gpr = const_cast<uint32_t *>(cand);
 #endif
 }
 uc_err Engine::run(uint32_t start, uint64_t n) {

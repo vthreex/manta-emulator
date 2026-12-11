@@ -1,0 +1,12 @@
+# FUNCTION  RAWBYTE  evidence
+# EXPLORATORY IR map for the other-board firmware (OKbin / Blaupunkt). Frames are NEC-style pulse periods read by the firmware from RIU 7B54/7B55
+# (--exploratory-ir-period-receiver 0x7F: custom code 0x007F, the value the firmware stores at 807A793C; the factory remote 0x8890 is at 807A7538).
+# Evidence: sweep of all 256 command bytes from the NO SIGNAL snapshot (docs/other-board-bringup.md): raw 0x53 opens the "Eingangsquelle" list
+# (DTV, ATV, AV, PC, SCART, YPbPr, HDMI 1-3, Media); raw 0x57 main menu; 0x44 subtitle language list; 0x10/0x5A favourites list; 0x1E/0x5F volume bar.
+# The popup closes by itself after a few seconds.
+SOURCE	0x53	Eingangsquelle popup (sweep, custom 0x007F)
+MENU	0x57	main menu (sweep, custom 0x007F)
+UP	0x5E	Eingangsquelle highlight up / menu (sweep, custom 0x007F)
+DOWN	0x56	Eingangsquelle highlight down; in the main menu enters the page (sweep)
+OK	0x58	main menu page Sendersuche -> opens the scan page "Land / Empfangsart ... OK Start" (sweep)
+EXIT	0x4E	closes the main menu and the Eingangsquelle list (sweep)

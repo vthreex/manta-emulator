@@ -1,6 +1,7 @@
 {
   "result": "PASS",
   "scope": "candidate original TSP packet, section DMA and interrupt path; native DTV acquisition/video incomplete",
+  "connected_source_revision": "7dd85a1 (before the independent-counter fix)",
   "native_checks": 4445,
   "suites": {
     "firmware": 0,
@@ -173,7 +174,51 @@
       },
       "copro_stopped": false,
       "copro_stop_reason": "",
-      "copro_zero_unknown_reads": false
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x55c1",
+          "xdata": "0x1b00",
+          "origin": "0x1b00",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x4a9a",
+          "xdata": "0x1b10",
+          "origin": "0x1b10",
+          "value": 4,
+          "known": 4
+        },
+        {
+          "pc": "0x4ef1",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 128,
+          "known": 127
+        },
+        {
+          "pc": "0x4393",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 128,
+          "known": 127
+        },
+        {
+          "pc": "0x2375",
+          "xdata": "0x2073",
+          "origin": "0x2073",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x2375",
+          "xdata": "0x2074",
+          "origin": "0x2074",
+          "value": 165,
+          "known": 0
+        }
+      ]
     },
     {
       "tag": "64-packets-xramzero-timer-irq-paced-init00",
@@ -290,7 +335,508 @@
       },
       "copro_stopped": false,
       "copro_stop_reason": "",
-      "copro_zero_unknown_reads": false
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x2e5d",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x2e64",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 131,
+          "known": 127
+        },
+        {
+          "pc": "0x1936",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x2e80",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x3110",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x3437",
+          "xdata": "0x213d",
+          "origin": "0x213d",
+          "value": 165,
+          "known": 0
+        }
+      ]
+    },
+    {
+      "tag": "64-packets-xramzero-timer-irq-paced-initff",
+      "unverified_startup_hypotheses": true,
+      "summary": {
+        "instruction_dispatches": 2150000003,
+        "reason": "instruction budget exhausted",
+        "vd_mcu_pc": "0x3443",
+        "vd_mcu_boundary_reason": "VD MCU unknown XDATA bits affect instruction/decision/address",
+        "dvbt_fec_software_state": 6,
+        "dvbt_delivered_transport_packets": 238,
+        "tsp_input_packets": 49105,
+        "tsp_input_overrun_packets": 0,
+        "tsp_pid_filtered_packets": 48867,
+        "tsp_section_dma_transfers": 238,
+        "tsp_section_dma_bytes": 5278,
+        "tsp_packet_filter": 0,
+        "tsp_packet_cursor": 25,
+        "tsp_aeon_notification": {
+          "value": 0,
+          "known": 4294967295
+        },
+        "tsp_aeon_fiq_mask": {
+          "value": 32767,
+          "known": 65535
+        },
+        "tsp_active_section_registers": [
+          {
+            "offset": 0,
+            "value": 32,
+            "known": 4294967295
+          },
+          {
+            "offset": 4,
+            "value": 4294967040,
+            "known": 4294967295
+          },
+          {
+            "offset": 8,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 12,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 16,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 20,
+            "value": 4294967040,
+            "known": 4294967295
+          },
+          {
+            "offset": 24,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 28,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 32,
+            "value": 4294967295,
+            "known": 4294967295
+          },
+          {
+            "offset": 36,
+            "value": 2197028864,
+            "known": 4294967295
+          },
+          {
+            "offset": 40,
+            "value": 2197032960,
+            "known": 4294967295
+          },
+          {
+            "offset": 44,
+            "value": 2197028864,
+            "known": 4294967295
+          },
+          {
+            "offset": 48,
+            "value": 2197029004,
+            "known": 4294967295
+          },
+          {
+            "offset": 52,
+            "value": 2197029004,
+            "known": 4294967295
+          },
+          {
+            "offset": 56,
+            "value": 2147483648,
+            "known": 4294967295
+          },
+          {
+            "offset": 60,
+            "value": 0,
+            "known": 4294967295
+          },
+          {
+            "offset": 64,
+            "value": 0,
+            "known": 4294967295
+          }
+        ]
+      },
+      "copro_stopped": false,
+      "copro_stop_reason": "",
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x2e5d",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x2e64",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 131,
+          "known": 127
+        },
+        {
+          "pc": "0x1936",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x2e80",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x3110",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x3437",
+          "xdata": "0x213d",
+          "origin": "0x213d",
+          "value": 165,
+          "known": 0
+        }
+      ]
+    },
+    {
+      "tag": "64-packets-xramzero-timer-irq-paced-213d0-init00",
+      "unverified_startup_hypotheses": true,
+      "summary": {
+        "instruction_dispatches": 2150000003,
+        "reason": "instruction budget exhausted",
+        "vd_mcu_pc": "0x376",
+        "vd_mcu_boundary_reason": "VD MCU unknown XDATA bits affect instruction/decision/address",
+        "dvbt_fec_software_state": 6,
+        "dvbt_delivered_transport_packets": 238,
+        "tsp_input_packets": 49105,
+        "tsp_input_overrun_packets": 0,
+        "tsp_pid_filtered_packets": 48867,
+        "tsp_section_dma_transfers": 238,
+        "tsp_section_dma_bytes": 5278,
+        "tsp_packet_filter": 0,
+        "tsp_packet_cursor": 25,
+        "tsp_aeon_notification": {
+          "value": 0,
+          "known": 4294967295
+        },
+        "tsp_aeon_fiq_mask": {
+          "value": 32767,
+          "known": 65535
+        }
+      },
+      "copro_stopped": false,
+      "copro_stop_reason": "",
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x2e80",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x3110",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x3437",
+          "xdata": "0x213d",
+          "origin": "0x213d",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x17b5",
+          "xdata": "0x21ba",
+          "origin": "0x21ba",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x15ce",
+          "xdata": "0x21b9",
+          "origin": "0x21b9",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x17b5",
+          "xdata": "0x21b8",
+          "origin": "0x21b8",
+          "value": 165,
+          "known": 0
+        }
+      ]
+    },
+    {
+      "tag": "64-packets-xramzero-timer-irq-paced-213d1-init00",
+      "unverified_startup_hypotheses": true,
+      "summary": {
+        "instruction_dispatches": 2150000003,
+        "reason": "instruction budget exhausted",
+        "vd_mcu_pc": "0x376",
+        "vd_mcu_boundary_reason": "VD MCU unknown XDATA bits affect instruction/decision/address",
+        "dvbt_fec_software_state": 6,
+        "dvbt_delivered_transport_packets": 238,
+        "tsp_input_packets": 49105,
+        "tsp_input_overrun_packets": 0,
+        "tsp_pid_filtered_packets": 48867,
+        "tsp_section_dma_transfers": 238,
+        "tsp_section_dma_bytes": 5278,
+        "tsp_packet_filter": 0,
+        "tsp_packet_cursor": 25,
+        "tsp_aeon_notification": {
+          "value": 0,
+          "known": 4294967295
+        },
+        "tsp_aeon_fiq_mask": {
+          "value": 32767,
+          "known": 65535
+        }
+      },
+      "copro_stopped": false,
+      "copro_stop_reason": "",
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x2e80",
+          "xdata": "0x24cf",
+          "origin": "0x24cf",
+          "value": 177,
+          "known": 31
+        },
+        {
+          "pc": "0x3110",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x3437",
+          "xdata": "0x213d",
+          "origin": "0x213d",
+          "value": 165,
+          "known": 1
+        },
+        {
+          "pc": "0x17b5",
+          "xdata": "0x21ba",
+          "origin": "0x21ba",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x15ce",
+          "xdata": "0x21b9",
+          "origin": "0x21b9",
+          "value": 165,
+          "known": 0
+        },
+        {
+          "pc": "0x17b5",
+          "xdata": "0x21b8",
+          "origin": "0x21b8",
+          "value": 165,
+          "known": 0
+        }
+      ]
+    },
+    {
+      "tag": "64-packets-xramzero-timer-irq-paced-213d0-measurezero-init00",
+      "unverified_startup_hypotheses": true,
+      "summary": {
+        "instruction_dispatches": 2150000129,
+        "reason": "instruction budget exhausted",
+        "vd_mcu_pc": "0x3d7e",
+        "vd_mcu_boundary_reason": "VD MCU unknown XDATA bits affect instruction/decision/address",
+        "dvbt_fec_software_state": 3,
+        "dvbt_delivered_transport_packets": 240,
+        "tsp_input_packets": 49105,
+        "tsp_input_overrun_packets": 0,
+        "tsp_pid_filtered_packets": 48865,
+        "tsp_section_dma_transfers": 240,
+        "tsp_section_dma_bytes": 5318,
+        "tsp_packet_filter": 0,
+        "tsp_packet_cursor": 25,
+        "tsp_aeon_notification": {
+          "value": 0,
+          "known": 4294967295
+        },
+        "tsp_aeon_fiq_mask": {
+          "value": 32767,
+          "known": 65535
+        }
+      },
+      "copro_stopped": false,
+      "copro_stop_reason": "",
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x5371",
+          "xdata": "0x2145",
+          "origin": "0x2145",
+          "value": 167,
+          "known": 3
+        },
+        {
+          "pc": "0x5380",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 143,
+          "known": 127
+        },
+        {
+          "pc": "0x506d",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x506d",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 165,
+          "known": 1
+        },
+        {
+          "pc": "0x4a9a",
+          "xdata": "0x1b10",
+          "origin": "0x1b10",
+          "value": 4,
+          "known": 4
+        },
+        {
+          "pc": "0x3d7d",
+          "xdata": "0x245c",
+          "origin": "0x245c",
+          "value": 165,
+          "known": 0
+        }
+      ]
+    },
+    {
+      "tag": "64-packets-xramzero-timer-irq-paced-213d0-measureones-init00",
+      "unverified_startup_hypotheses": true,
+      "summary": {
+        "instruction_dispatches": 2150000129,
+        "reason": "instruction budget exhausted",
+        "vd_mcu_pc": "0x3d7e",
+        "vd_mcu_boundary_reason": "VD MCU unknown XDATA bits affect instruction/decision/address",
+        "dvbt_fec_software_state": 3,
+        "dvbt_delivered_transport_packets": 240,
+        "tsp_input_packets": 49105,
+        "tsp_input_overrun_packets": 0,
+        "tsp_pid_filtered_packets": 48865,
+        "tsp_section_dma_transfers": 240,
+        "tsp_section_dma_bytes": 5318,
+        "tsp_packet_filter": 0,
+        "tsp_packet_cursor": 25,
+        "tsp_aeon_notification": {
+          "value": 0,
+          "known": 4294967295
+        },
+        "tsp_aeon_fiq_mask": {
+          "value": 32767,
+          "known": 65535
+        }
+      },
+      "copro_stopped": false,
+      "copro_stop_reason": "",
+      "copro_zero_unknown_reads": false,
+      "invalid_reads": [
+        {
+          "pc": "0x5371",
+          "xdata": "0x2145",
+          "origin": "0x2145",
+          "value": 167,
+          "known": 3
+        },
+        {
+          "pc": "0x5380",
+          "xdata": "0x2070",
+          "origin": "0x2070",
+          "value": 143,
+          "known": 127
+        },
+        {
+          "pc": "0x506d",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 164,
+          "known": 1
+        },
+        {
+          "pc": "0x506d",
+          "xdata": "0x23f9",
+          "origin": "0x23f9",
+          "value": 165,
+          "known": 1
+        },
+        {
+          "pc": "0x4a9a",
+          "xdata": "0x1b10",
+          "origin": "0x1b10",
+          "value": 4,
+          "known": 4
+        },
+        {
+          "pc": "0x3d7d",
+          "xdata": "0x245c",
+          "origin": "0x245c",
+          "value": 165,
+          "known": 0
+        }
+      ]
     }
   ],
   "limitations": [

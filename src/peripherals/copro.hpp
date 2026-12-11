@@ -33,6 +33,7 @@ public:
   uint8_t* ram = nullptr;
   size_t ramSize = 0;
   bool zeroUnknownReads = false;                                          // LABELLED HYPOTHESIS: unknown registers read as 0
+  std::function<std::optional<uint32_t>()> geStatusRead;                    // GE command-queue status register (RIU+0x501C) as the shared GE model reports it; unset = plain latch/zero behaviour
   std::function<bool(uint32_t, uint8_t&)> mailRead;                        // shared RIU byte storage (known bytes only)
   std::function<void(uint32_t, uint8_t)> mailWrite;
   std::function<bool()> tspFiqPending; // candidate source47, derived only from original TSP's AEON notification FIRE bit
@@ -165,6 +166,7 @@ public:
   }
   uint64_t instructions() const { return cpu_.instructions(); }
   uint32_t pc() const { return cpu_.pc(); }
+  void advanceTimer(uint32_t n) { if (started && !stopped) cpu_.advanceTimer(n); }
   bool irqLine2() const { return irqLine2_; }
   uint64_t intcWrites() const { return intcWrites_; }
   std::pair<uint16_t,uint16_t> observedMaskWord(uint32_t off)const{
@@ -215,7 +217,13 @@ private:
   static bool isStatus(uint32_t off) { return (off >= 0x32B0 && off < 0x32C0) || (off >= 0x32F0 && off < 0x3300); }
   uint8_t mailByte(uint32_t off) {
     uint8_t v = 0;
-    if (!mailRead || !mailRead(0x1f200000u + off, v)) throw std::runtime_error("mailbox byte " + std::to_string(off) + " read before any side defined it");
+    if (!mailRead || !mailRead(0x1f200000u + off, v)) {
+      // LABELLED HYPOTHESIS (Blaupunkt OKbin, 2026-12-05; only with zeroUnknownReads): the coprocessor's own reply area 0x6780..0x67BF holds its reset value 0
+      // until somebody writes it. The OKbin coprocessor firmware reads its reply status byte 0x67BD at startup; stopping there leaves every later MIPS mailbox
+      // request unanswered and the application waits forever.
+      if (zeroUnknownReads && off >= 0x6780u && off < 0x67C0u) { countUnknown(0x1f200000u + off); return 0; }
+      throw std::runtime_error("mailbox byte " + std::to_string(off) + " read before any side defined it");
+    }
     return v;
   }
   bool pending113() {
@@ -239,7 +247,12 @@ private:
   }
   // ASSUMPTION (labelled): 0x80000000..0x87FFFFFF is a cached alias of the same DRAM (KSEG0-style); the shared-memory structures the MIPS firmware
   // publishes (e.g. the ImageDecoder version block at 0x808AC0F0) are addressed that way by the coprocessor firmware.
-  static uint32_t unalias(uint32_t a) { return (a >= 0x80000000u && a < 0x88000000u) ? a - 0x80000000u : a; }
+  // ASSUMPTION (labelled, Blaupunkt OKbin 2026-12-05): the RIU register base the MIPS side hands the coprocessor firmware is the MIPS KSEG1 view 0xBF200000
+  // (MDrv_MMIO_GetBASE); the coprocessor uses it as is, so 0xBF200000.. must reach the same registers as its own 0xA0200000 window.
+  static uint32_t unalias(uint32_t a) {
+    if (a >= 0xBF200000u && a < 0xBF300000u) return a - 0xBF200000u + kWindow;
+    return (a >= 0x80000000u && a < 0x88000000u) ? a - 0x80000000u : a;
+  }
   uint32_t busRead(uint32_t a, unsigned n) {
     a = unalias(a);
     if (a < ramSize) {
@@ -314,6 +327,10 @@ private:
         }
         return v;
       }
+    }
+    if(a==kWindow+0x501cu && n==2 && geStatusRead && !peripheralRead){
+      // The coprocessor's own GE driver polls the queue-free count (bits 15:11) before every command. Without the shared GE model it read 0 forever.
+      if(auto status=geStatusRead()){ioNote(a,false,*status);return *status;}
     }
     if(a>=kWindow && a<kWindow+kWindowSize && peripheralRead){
       if(auto value=peripheralRead(a-kWindow,n)){lastReadMask_=peripheralKnown?peripheralKnown(a-kWindow,n):lastReadMask_;lastReadOrigin_=0x1f200000u+a-kWindow;ioNote(a,false,*value);return *value;}

@@ -99,11 +99,14 @@ struct GeStretchRequest {
     if(p.ratioX!=(expectedRatio(p.srcWidth,dw)&0x1ffff) || p.ratioY!=(expectedRatio(p.scaleSourceHeight,dh)&0x1ffff))
       throw std::runtime_error("GE stretch ratio disagrees with original scale arithmetic");
     // 5E/5F bit 15 carries the ratio extension, so only bits 0..12 are phase.
-    if((px&0x1fff)!=expectedPhase(p.srcWidth,dw))
+    // HYPOTHESIS (Blaupunkt OKbin, 2026-12-06): a strong enlargement (ratio <= 0x100, i.e. source at most 1/16 of the destination) is programmed with phase 1000
+    // (zero phase, up flag) instead of the computed value. Seen: 4x470->536x470 (ratio 0x1E), 7x42->1360x45 (0x15), 48x48->1360x768 (0x90/0x100), all with 5E=1000.
+    // The exact threshold between 0x100 and the smallest computed-phase ratio seen (0xEEE) is unproved.
+    if((px&0x1fff)!=expectedPhase(p.srcWidth,dw) && !((px&0x1fff)==0x1000 && p.ratioX<=0x100))
       throw std::runtime_error("GE stretch horizontal phase disagrees with original arithmetic");
     // With the software-context flag and source height below six, the
     // original routine substitutes vertical phase 1000 instead.
-    if((py&0x1fff)!=expectedPhase(p.scaleSourceHeight,dh) && !(p.srcHeight<6 && (py&0x1fff)==0x1000))
+    if((py&0x1fff)!=expectedPhase(p.scaleSourceHeight,dh) && !((p.srcHeight<6 || p.ratioY<=0x100) && (py&0x1fff)==0x1000))
       throw std::runtime_error("GE stretch vertical phase disagrees with original arithmetic");
     p.alpha11=uint16_t(field(0x11));p.alpha12=uint16_t(field(0x12));p.alpha13=uint16_t(field(0x13));
     if(p.sourceKey()){

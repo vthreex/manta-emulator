@@ -105,6 +105,7 @@ struct Options {
   bool exploratoryGeYuvStretch=false;   // EXPLORATORY: nearest stretch for packed YUV422 (GE format 0xE -> 0xE); needs --exploratory-ge-uniform-stretch
   bool exploratoryBdmaCrcMiu=false;     // EXPLORATORY: BDMA CRC32 with a DRAM source (mode 0x330, inferred)
   bool nativeCpu=false;   // native build only (manta_native_full): run the statically recompiled firmware instead of the interpreter (needs --load-state)
+  bool fastMmio=false;    // EXPLORATORY performance mode: skip per-read symbolic provenance/event logging when running with zero-unknown reads
   std::optional<std::array<uint16_t,7>> exploratoryInputTiming;   // EXPLORATORY: HPERIOD,VTOTAL,SYNC[,VSTART,HSTART,VEND,HEND] for the scaler IP1 mode detector (main window)
   bool exploratoryPllTuner = false;
   bool exploratoryDtvDemod = false;
@@ -122,6 +123,8 @@ struct Options {
   bool exploratoryAtvSignalPal=false;   // EXPLORATORY: PAL input signal for the AVD MCU (see docs/atv-signal-model.md); needs the AVD shared run and no absent-input hypotheses
   uint64_t diagnosticRiuWriteLogFrom=UINT64_MAX;   // diagnostic: list guest-written RIU addresses since this cycle count
   std::string diagnosticDramDumpFile; uint32_t diagnosticDramDumpAddr=0, diagnosticDramDumpSize=0;   // diagnostic (observation only): write this DRAM range to FILE when the summary is produced
+  uint32_t pcLog=0;   // diagnostic (observation only, --pc-log ADDR): record the previous block, ra and s0..s7 at each of the first 40 visits to the block starting at ADDR
+  uint64_t pcSampleEvery=0;   // diagnostic (observation only, --pc-sample N): record the guest PC of every Nth executed instruction in the summary
   std::vector<uint32_t> diagnosticRiuPeeks;   // diagnostic (observation only): report stored value/known bits of these RIU addresses in the summary
   bool exploratoryMvopPlane=false;      // EXPLORATORY: show the framebuffer the guest programs into the MVOP (RIU 0x1F202800 block) as a video plane behind the GOP layers
   std::string diagnosticUsbSaveImage;   // diagnostic (observation only): write the pendrive image including guest writes to this file when the summary is produced
@@ -209,6 +212,7 @@ struct Options {
   std::shared_ptr<RemoteQueue> remoteQueue;      // live host key presses (function names), drained on the emulator thread
   IrKeyMap irKeyMap;                            // function -> raw IR byte (evidence-labelled)
   std::vector<ScriptedKey> irScript;            // deterministic replay: inject at/after a dispatch count
+  int exploratoryIrPeriodReceiver=-1;           // HYPOTHESIS (OKbin): --exploratory-ir-period-receiver CUSTOM16: remote keys arrive as NEC pulse periods on RIU 7B54/7B55
   bool exploratoryPmIrRptLatch=false;           // HYPOTHESIS: RPT latches the popped entry's repeat flag
   // Full-machine save state (see docs/save-state.md). saveState: write a snapshot at the first safe instruction boundary at or after dispatch
   // saveStateAt; loadState: construct the machine normally (same options), then resume from the snapshot instead of the reset vector.
@@ -253,6 +257,7 @@ class Msd309Machine {
   void setAtvStations(const std::string& spec);
   void vbiFeed();
   void dtvMailbox();
+  Options::GopSurface currentGopSurface() const;   // register-driven mode: address, height and pitch follow the firmware's GOP window 4 registers
   void setDtvMuxes(const std::string& spec);
   void mvdCommand(uint8_t cmd);   // EXPLORATORY MVD command responder
   void mvdTick();                 // EXPLORATORY MVD "frame shown" interrupt while a DTV multiplex plays
@@ -282,6 +287,8 @@ class Msd309Machine {
     uint64_t epoch = 0, count = 0;
   };
   std::unordered_map<uint64_t, Poll> polls_;
+  uint64_t lastPollKey_ = UINT64_MAX;
+  Poll* lastPoll_ = nullptr;
   uint64_t writeEpoch_ = 0, maxPoll_ = 0;
   mutable std::deque<uint32_t> history_;
   struct Instruction {
@@ -416,6 +423,10 @@ public:
   struct WatchHit { uint64_t dispatch; uint32_t reg[32]; uint32_t stack[8]; };
   std::map<uint32_t, std::pair<uint64_t, std::vector<WatchHit>>> watchHits_; // pc -> (count, first 6 + last 18 hits)
   std::vector<uint8_t> watchSet_;   // bitmap over code addresses (empty = off)
+  std::string exceptionRegs_;   // general registers at the last engine CPU exception (observation only)
+  std::vector<std::string> pcLogHits_;
+  uint64_t irNextIrq_=0;
+  uint64_t pcSampleTick_=0;std::unordered_map<uint32_t,uint64_t> pcSamples_;   // --pc-sample
   struct DataAccess { uint64_t count = 0, firstDispatch = 0; uint32_t ra = 0, firstValue = 0, lastValue = 0, address = 0; };
   std::map<uint64_t, DataAccess> dataAccess_;   // (pc<<1 | isStore) -> counters; observation only
   std::vector<GopLayer> collectGopLayers() const;
@@ -423,6 +434,8 @@ public:
   std::vector<std::pair<uint64_t, unsigned>> sarReleases_;   // pending SAR key releases (dispatch, channel)
   void publishPreviewLive() const;   // live window/front end: composes only when the GOP memory (or a plane input) changed since the last frame
   mutable uint64_t liveSignature_ = 0;
+  mutable bool bootLogoDone_ = false;
+  mutable uint64_t bootLogoJpdCount_ = 0;
   bool previewDue() const {   // live-preview throttle (observation only)
     if (!options_.previewMinMs) return true;
     auto now = std::chrono::steady_clock::now();

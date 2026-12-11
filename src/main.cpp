@@ -21,10 +21,20 @@ static std::filesystem::path utf8Path(const std::string &s) {
 // snapshot can be resumed with a different summary path, budget or remote script, but never under different hardware assumptions.
 static std::string stateFingerprint(const std::vector<std::string> &args, std::string &canonicalOut) {
   static const std::set<std::string> valued = {"--summary", "--coverage", "--pm51-history", "--save-state", "--load-state", "--profile", "--exploratory-atv-signal", "--exploratory-atv-stations", "--exploratory-dtv-muxes", "--gop-history-interval-log2", "--save-state-at",
-    "--save-state-max-defer", "--max-instructions", "--ir-script", "--ir-keymap", "--gop-frame-history", "--gop-timeline-from", "--diagnostic-riu-write-log", "--diagnostic-riu-peek", "--diagnostic-usb-save-image", "--preview-capture",
+    "--save-state-max-defer", "--exploratory-ir-period-receiver", "--pc-log", "--max-instructions", "--ir-script", "--ir-keymap", "--sar-keymap", "--gop-frame-history", "--gop-timeline-from", "--diagnostic-riu-write-log", "--diagnostic-riu-peek", "--pc-sample", "--diagnostic-usb-save-image", "--preview-capture",
     "--preview-close-after-ms", "--exploratory-video-plane", "--preview-capture-offscreen", "--export-gop-frame", "--dump-guest-range", "--watch-guest-access", "--dump-prefix", "--watch-pc-regs",
     "--offscreen-inspector", "--tsp-firmware-dump", "--record-trace", "--replay-trace", "--firmware", "--nvram", "--gop-frame-history-at", "--exploratory-cpi-after-load", "--exploratory-osk-test-at", "--frontend-shm", "--exploratory-gop-surface", "--preview-interval-log2", "--preview-max-fps", "--stuck-poll-limit",
-    "--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations"};   // scheduling / aerial content: not part of the machine state identity   // scheduling ratio only; re-applied after a snapshot restore
+    "--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations",   // scheduling / aerial content: not part of the machine state identity   // scheduling ratio only; re-applied after a snapshot restore
+    // Host-environment paths. The path is where the file happens to live, not guest-visible state: keeping it in the
+    // fingerprint meant that copying a snapshot or moving the repository made every checkpoint unloadable. The file's
+    // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
+    // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
+    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
+    "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
+    // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
+    "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
+    // Side-core scheduling ratios: re-applied after the restore, exactly like --or1k-dispatch-divider.
+    "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider"};
   static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test"};
   std::string canonical;
   for (size_t i = 1; i < args.size(); ++i) {
@@ -129,6 +139,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-bdma-crc-miu")o.exploratoryBdmaCrcMiu=true;
       else if (a == "--exploratory-atv-picture")o.exploratoryAtvPicture=true;
       else if (a == "--native-cpu")o.nativeCpu=true;
+      else if (a == "--fast-mmio")o.fastMmio=true;
       else if (a == "--native-cold-boot")o.nativeColdBoot=true;
       else if (a == "--exploratory-input-timing") {   // HPERIOD:VTOTAL:SYNC[:VSTART:HSTART:VEND:HEND] (decimal or 0x hex)
         auto spec = value(i); std::array<uint16_t,7> t{}; size_t at = 0; int k = 0;
@@ -146,6 +157,8 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-atv-signal"){auto kind=value(i);if(kind!="pal")throw std::runtime_error("--exploratory-atv-signal supports only: pal");o.exploratoryAtvSignalPal=true;}
       else if (a == "--gop-history-interval-log2")o.gopHistoryLog2=unsigned(std::min<unsigned long>(40,std::stoul(value(i),nullptr,0)));
       else if (a == "--diagnostic-dram-dump"){o.diagnosticDramDumpAddr=uint32_t(std::stoul(value(i),nullptr,0));o.diagnosticDramDumpSize=uint32_t(std::stoul(value(i),nullptr,0));o.diagnosticDramDumpFile=value(i);}
+      else if (a == "--pc-log")o.pcLog=uint32_t(std::stoul(value(i),nullptr,0));
+      else if (a == "--pc-sample")o.pcSampleEvery=std::stoull(value(i),nullptr,0);
       else if (a == "--diagnostic-riu-peek")o.diagnosticRiuPeeks.push_back(uint32_t(std::stoul(value(i),nullptr,0)));
       else if (a == "--exploratory-mvop-plane")o.exploratoryMvopPlane=true;
       else if (a == "--diagnostic-usb-save-image")o.diagnosticUsbSaveImage=value(i);
@@ -417,10 +430,21 @@ static int appMain(const std::vector<std::string> &args) {
         for(auto& [k,v]:map.raw)o.irKeyMap.raw[k]=v;
         for(auto& [k,v]:map.evidence)o.irKeyMap.evidence[k]=v;
       }
+      else if (a == "--sar-keymap"){
+        std::ifstream f(utf8Path(value(i)));
+        if(!f)throw std::runtime_error("cannot read --sar-keymap file");
+        std::string line;
+        while (std::getline(f, line)) {
+          if (line.empty() || line[0] == '#') continue;
+          std::istringstream ls(line); std::string fn, spec; ls >> fn >> spec;
+          if (!fn.empty() && !spec.empty()) o.sarKeyMap[fn] = spec;
+        }
+      }
       else if (a == "--ir-script"){
         auto items=manta::parseIrScript(value(i));
         o.irScript.insert(o.irScript.end(),items.begin(),items.end());
       }
+      else if (a == "--exploratory-ir-period-receiver")o.exploratoryIrPeriodReceiver=int(std::stoul(value(i),nullptr,0)&0xffff);
       else if (a == "--exploratory-pm-ir-rpt-latch")o.exploratoryPmIrRptLatch=true;
       else if (a == "--gop-timeline-from")
         o.gopTimelineFrom = std::stoull(value(i));
@@ -695,19 +719,8 @@ static int appMain(const std::vector<std::string> &args) {
         o.irKeyMap = map;
         break;
       }
-    // EXPLORATORY local-keypad map for other-board firmware (function -> SAR channel.bin[.hold]); only loaded together with --unverified-firmware.
-    if (o.unverifiedFirmware && o.sarKeyMap.empty())
-      for (const char* candidate : {"configs/input/sar-keymap.tsv", "outputs/manta-emulator/configs/input/sar-keymap.tsv"}) {
-        std::ifstream f(candidate);
-        if (!f) continue;
-        std::string line;
-        while (std::getline(f, line)) {
-          if (line.empty() || line[0] == '#') continue;
-          std::istringstream ls(line); std::string fn, spec; ls >> fn >> spec;
-          if (!fn.empty() && !spec.empty()) o.sarKeyMap[fn] = spec;
-        }
-        break;
-      }
+    // EXPLORATORY local-keypad map for other-board firmware (Blaupunkt/OKbin) is ONLY loaded when explicitly requested via --sar-keymap
+    // (never auto-loaded for all --unverified-firmware images, otherwise patched Manta firmwares have MENU/arrows/VOL/CH hijacked by SAR!).
     o.stateFingerprint = stateFingerprint(args, o.stateCanonical);
     auto previewStore = o.previewStore;
 #ifdef MANTA_WEB

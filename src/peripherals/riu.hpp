@@ -80,6 +80,15 @@ public:
     const It* operator->() const { return this; }
   };
   It end() const { return It{0, dummy(), nullptr}; }
+  inline const RiuByte* findPtr(uint32_t k) const {
+    if (inFlat(k)) {
+      Page* p = page(k);
+      uint32_t i = (k - kBase) & (kPageSize - 1);
+      return (p && p->present[i]) ? &p->b[i] : nullptr;
+    }
+    auto it = other_.find(k);
+    return it == other_.end() ? nullptr : &it->second;
+  }
   It find(uint32_t k) const {
     if (inFlat(k)) {
       Page* p = page(k);
@@ -163,6 +172,9 @@ class Riu {
   uint32_t bdmaCopyDestination_=0;
   std::map<uint32_t, uint32_t> pendingRmw_;
   std::map<uint32_t, uint32_t> consumedRead_;
+  bool hasFastConsumed_ = false;
+  uint32_t fastConsumedAddr_ = 0;
+  uint32_t fastConsumedMask_ = 0;
   std::map<uint32_t,uint32_t> preservedUnknownWrite_;
   std::optional<uint32_t> opaqueRead_;
   bool uartEnabled_ = false;
@@ -306,7 +318,22 @@ class Riu {
   uint64_t uartReady_ = 0;
   uint32_t get(uint32_t a, unsigned size) const;
   void put(uint32_t a, unsigned size, uint32_t v);
-  uint32_t storageKey(uint32_t a) const;
+  inline uint32_t storageKey(uint32_t a) const {
+    if (a >= 0x1f203e00 && a < 0x1f203ffc)
+      return 0x80000000u + (uint32_t(gopBank()) << 10) + a - 0x1f203e00;
+    if (a >= 0x1f205e04 && a < 0x1f206000) {
+      const RiuByte* selector = bytes_.findPtr(0x1f205e00);
+      if (!selector || selector->known != 255)
+        throw std::runtime_error("SC access before bank selector is known");
+      return 0x81000000u + (uint32_t(selector->value) << 10) + a - 0x1f205e00;
+    }
+    if (a >= 0x1f206c04 && a < 0x1f206e00) {
+      auto bank = combBank();
+      if (!bank) throw std::runtime_error("COMB access before bank selector is known");
+      return 0x82000000u + (uint32_t(*bank) << 10) + a - 0x1f206c00;
+    }
+    return a;
+  }
   void updateOutputTiming(uint64_t tick);
 
 public:
@@ -442,14 +469,38 @@ public:
   void configurePmIrRptLatch(){if(!candidatePmIrFifo_)throw std::runtime_error("PM IR RPT latch hypothesis requires the PM IR FIFO");pmIrFifo_.enableRptLatchHypothesis();}
   const PmIrFifo& pmIrFifo()const{return pmIrFifo_;}
   uint64_t pmIrStatusReads()const{return pmIrStatusReads_;}
+  // HYPOTHESIS (OKbin, 2026-12-06): the OKbin firmware (80576AF4) decodes NEC itself from a pulse-period latch: 16-bit period in microseconds at 7B55:7B54
+  // (0xFFFF = none), leader window 0x1131.., bit0 0x321.., bit1 0x76D.. (its comparison windows), then 4 bytes custom_hi, custom_lo, cmd, ~cmd, LSB first.
+  // Each read of the pair consumes one period. Remote keys are turned into that period train; nothing else about the IR block is modelled.
+  void configureIrPeriodReceiver(uint16_t custom){irPeriodMode_=true;irCustom_=custom;}
+  bool irPeriodMode()const{return irPeriodMode_;}
+  bool irPeriodsQueued()const{return !irPeriods_.empty();}
+  uint64_t irPeriodReads()const{return irPeriodReads_;}uint64_t irPeriodsConsumed()const{return irPeriodsConsumed_;}
+  void pushIrPeriods(uint8_t cmd){
+    uint8_t b[4]={uint8_t(irCustom_>>8),uint8_t(irCustom_),cmd,uint8_t(~cmd)};
+    irPeriods_.push_back(4650);
+    for(auto byte:b)for(int i=0;i<8;++i)irPeriods_.push_back((byte>>i)&1?2250:1125);
+  }
+  bool irPeriodRead(uint32_t a,uint8_t&out){
+    if(!irPeriodMode_||(a!=0x1f007b54&&a!=0x1f007b55))return false;
+    ++irPeriodReads_;if(a==0x1f007b54&&!irPeriods_.empty())++irPeriodsConsumed_;
+    uint16_t v=irPeriods_.empty()?0xffff:irPeriods_.front();
+    out=a==0x1f007b55?uint8_t(v>>8):uint8_t(v);
+    if(a==0x1f007b54&&!irPeriods_.empty())irPeriods_.pop_front();
+    return true;
+  }
   bool receivePmIrDecoded(uint8_t key,bool repeat){
+    if(irPeriodMode_){pushIrPeriods(key);return true;}
     if(!candidatePmIrFifo_)throw std::runtime_error("PM IR FIFO not enabled");
     if(!(knownBits(0x1f007b00,1)&1) || !(get(0x1f007b00,1)&1) ||
        (knownBits(0x1f007b45,1)&15)!=15 || (get(0x1f007b45,1)&15)!=15 ||
-       (knownBits(0x1f007b4d,1)&0x30)!=0x30 || (get(0x1f007b4d,1)&0x30)!=0x30)
+       // The stock image sets 7B4D bits 5:4; the OKbin firmware leaves 7B4D=0x18 after its own IR init, so only bit 4 is required (HYPOTHESIS, 2026-12-06).
+       (knownBits(0x1f007b4d,1)&0x10)!=0x10 || (get(0x1f007b4d,1)&0x10)!=0x10)
       throw std::runtime_error("PM IR packet while receiver/FIFO disabled or unknown");
     return pmIrFifo_.receive(key,repeat);
   }
+  uint64_t irPeriodReads_=0,irPeriodsConsumed_=0;
+  bool irPeriodMode_=false;uint16_t irCustom_=0;std::deque<uint16_t> irPeriods_;
   uint64_t irCaptureStatusReads()const{return irCaptureStatusReads_;}
   void captureIrRecord(std::span<const uint8_t> record){
     if(!exploratoryIrCapturePresent_ || !exploratoryIrDmaReset_)
@@ -512,6 +563,12 @@ public:
   std::deque<std::pair<uint32_t,uint16_t>> geReg0Writes;
   uint64_t geRectangles=0,geRasterPixels=0;
   // EXPLORATORY (-1 off, 0 opaque-source, 1 alpha-bit): uniform-colour stretched BitBlt under a stated alpha hypothesis.
+  bool fastMmio = false;
+  bool hasHyp3ffc_ = false;
+  bool gopAckDirty_ = true;
+  const RiuByte* p3ffc_ = nullptr;
+  const RiuByte* p3ffd_ = nullptr;
+  uint64_t lastAdvanceTick_ = 0;
   int exploratoryGeUniformStretch=-1;
   bool exploratoryGeNearestStretch=false;   // EXPLORATORY: non-uniform stretched sources sampled nearest-neighbour
   uint64_t geNearestStretches=0;
@@ -658,9 +715,9 @@ public:
     }
   }
   std::optional<unsigned> scBank() const {
-    auto it=bytes_.find(0x1f205e00);
-    if(it==bytes_.end() || it->second.known!=255) return {};
-    return it->second.value;
+    const RiuByte* b = bytes_.findPtr(0x1f205e00);
+    if(!b || b->known!=255) return {};
+    return b->value;
   }
   RiuByte scByte(unsigned bank, unsigned offset) const {
     if(bank>=256 || offset<4 || offset>=512) throw std::runtime_error("SC bank/register out of bounds");
@@ -733,7 +790,7 @@ public:
     auto full=n==4?0xffffffffu:(1u<<(n*8))-1;
     pendingRmw_[a]=full&~unknown; preservedUnknownWrite_[a]=unknown;
   }
-  void prepareMaskedRead(uint32_t a, uint32_t consumed) { consumedRead_[a] = consumed; }
+  void prepareMaskedRead(uint32_t a, uint32_t consumed) { hasFastConsumed_ = true; fastConsumedAddr_ = a; fastConsumedMask_ = consumed; }
   void prepareOpaqueRead(uint32_t a) { opaqueRead_=a; }
   uint32_t knownBits(uint32_t a, unsigned size) const;
   std::optional<bool> gopMiu1(unsigned bank)const{
@@ -869,10 +926,30 @@ public:
     auto it = bytes_.find(0x1f205e00);
     return it != bytes_.end() && it->second.known == 255 && it->second.value == unsigned(h.scBank);
   }
+  mutable std::array<uint64_t, 16> hypPages_{};
+  mutable size_t hypPagesBuiltFor_ = 0;
+  bool mayHaveHypothesis(uint32_t a, unsigned n) const {
+    if (hypothesisBits_.empty()) return false;
+    if (hypPagesBuiltFor_ != hypothesisBits_.size()) {
+      hypPages_.fill(0);
+      for (const auto& h : hypothesisBits_) {
+        uint32_t pg = (h.address - 0x1f000000u) >> 12;
+        if (pg < 1024u) hypPages_[pg >> 6] |= 1ull << (pg & 63u);
+      }
+      hypPagesBuiltFor_ = hypothesisBits_.size();
+    }
+    if (a < 0x1f000000u || a >= 0x1f400000u) return false;
+    uint32_t p0 = (a - 0x1f000000u) >> 12;
+    uint32_t p1 = ((a + (n ? n - 1 : 0)) - 0x1f000000u) >> 12;
+    if (p0 < 1024u && ((hypPages_[p0 >> 6] >> (p0 & 63u)) & 1ull)) return true;
+    if (p1 != p0 && p1 < 1024u && ((hypPages_[p1 >> 6] >> (p1 & 63u)) & 1ull)) return true;
+    return false;
+  }
   void addHypothesisBits(uint32_t address, unsigned mask, unsigned value, int scBank = -1, bool rmw = false, bool init = false, bool ack = false) {
     if (!(address >= 0x1f000000u && address < 0x1f400000u) || !(mask & 255) || (value & ~mask & 255)) throw std::runtime_error("invalid bit hypothesis");
     for (auto& h : hypothesisBits_) if (h.address == address && h.scBank == scBank && (h.mask & mask)) throw std::runtime_error("duplicate bit hypothesis");   // disjoint masks of one byte may be bracketed separately
     if (scBank >= 0 && (address < 0x1f205e04u || address >= 0x1f206000u)) throw std::runtime_error("scaler bank scope needs an address inside BF205E04..");
+    if (address == 0x1f203ffcu || address == 0x1f203ffdu) hasHyp3ffc_ = true;
     hypothesisBits_.push_back({address, uint8_t(mask), uint8_t(value), 0, scBank, rmw, init, ack, false});
     if (init && !(scBank >= 0 && address >= 0x1f205e04u && address < 0x1f206000u)) {   // EXPLORATORY reset value (bank-scoped scaler ones are seeded lazily at their first read): the MASK bits start known with VALUE; the guest's own writes replace them as for any register
       auto& b = bytes_[initKey(address, scBank)];
@@ -921,6 +998,24 @@ public:
   std::function<void(uint32_t,std::span<const uint8_t>)> dramWrite;
   std::function<bool(uint32_t,size_t)> dramWritable;
   std::function<bool()> executionStopped;
+  std::optional<uint64_t> gopCachedEdge_;
+  uint64_t gopEdgeValidUntil_ = 0;
+  bool gopUpdatePending() const { return gopUpdate_.pending(); }
+  uint64_t gopEdgeValidUntil() const { return gopEdgeValidUntil_; }
+  bool gopAckDirty() const { return gopAckDirty_; }
+  bool tryFastRead3ffc(uint64_t tick, uint32_t& out, uint32_t& outKnown) {
+    if (tick >= writeLogFrom || hasHyp3ffc_) return false;
+    if (exploratoryGopVsyncLatch && ((gopUpdate_.pending() && tick >= gopEdgeValidUntil_) || gopAckDirty_)) advanceGopUpdate(tick);
+    if (!p3ffc_) { auto it = bytes_.find(0x1f203ffcu); if (it != bytes_.end()) p3ffc_ = &it->second; }
+    if (!p3ffd_) { auto it = bytes_.find(0x1f203ffdu); if (it != bytes_.end()) p3ffd_ = &it->second; }
+    uint8_t k0 = p3ffc_ ? p3ffc_->known : 0;
+    uint8_t k1 = p3ffd_ ? p3ffd_->known : 0;
+    uint8_t v0 = p3ffc_ ? p3ffc_->value : 0xa5;
+    uint8_t v1 = p3ffd_ ? p3ffd_->value : 0xa5;
+    outKnown = uint32_t(k0) | (uint32_t(k1) << 8);
+    out = uint32_t(v0) | (uint32_t(v1) << 8);
+    return true;
+  }
   uint32_t read(uint32_t a, unsigned size, uint32_t pc, uint32_t mask, uint64_t tick);
   void write(uint32_t a, unsigned size, uint32_t value, uint32_t pc, uint32_t mask, uint64_t tick);
   static uint32_t crcMsb(const std::vector<uint8_t> &data, uint32_t polynomial, uint32_t seed);
