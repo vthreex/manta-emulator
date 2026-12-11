@@ -170,6 +170,7 @@
   "--exploratory-gop-palette-dma",
   "--exploratory-gop-indexed-preview",
   "--exploratory-dtv-demod",
+  "--exploratory-dtv-audio",
   "--exploratory-provenance-extensions",
   "--exploratory-dtv-stations",
   "682|8|/data/dtv.ts",
@@ -219,8 +220,8 @@
   "state.snap": 27430694,
   "files/ir-keymap.tsv": 7884,
   "files/sar-keymap.tsv": 1313,
-  "manta.wasm": 39204580,
-  "files/dtv.ts": 1856312
+  "manta.wasm": 38104150,
+  "files/dtv.ts": 1954448
  },
  "versions": {
   "firmware.bin": "d60645b549a4",
@@ -229,10 +230,10 @@
   "state.snap": "21c632a059a7",
   "files/ir-keymap.tsv": "7a5aba2a8dbb",
   "files/sar-keymap.tsv": "2306b2d48ac3",
-  "manta.wasm": "6b28f111ba3e",
-  "manta.js": "8416abc91b86",
-  "worker.js": "51e04fc9aae3",
-  "files/dtv.ts": "f982803c148a"
+  "manta.wasm": "6ec274ee2c2b",
+  "manta.js": "bbae878f8c59",
+  "worker.js": "9e8b7358ea4b",
+  "files/dtv.ts": "a975c70d9caa"
  },
  "snapshot": "no-signal-ready-v2.snap"
 }
