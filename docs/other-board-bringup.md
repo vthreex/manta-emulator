@@ -52,3 +52,17 @@ Diagnostics: `MANTA_DBG_TLB=1` prints TLBWI/TLBWR writes, `MANTA_DBG_SPI=1` prin
     30 samples, thresholds 32/94/156/212 (805759D8, 80575AF4). `sar=CH.BIN[.HOLD]` (ir-script / key queue) drives the channel into a bin; `configs/input/sar-keymap.tsv` maps host keys:
     0.0 RIGHT(VOL+), 0.1 LEFT(VOL-), 1.1 UP(CH+), 1.2 DOWN(CH-), 1.3 MENU (closes the page); 0.2, 0.3, 1.0 show no effect on this page (unmapped). 20 M-dispatch hold = one step.
 14. **Saved state.** `tools/make_okbin_state.py` writes work/checkpoints/okbin-app-up.snap (5 B dispatches, ~11 min, fast mode); the control centre's "Resume saved machine state" loads it in about a second.
+
+## 2026-12-06: Blaupunkt reaches NO SIGNAL and the main menu
+Everything below is EXPLORATORY and labelled in the code; run from `work/checkpoints/okbin-app-up.snap` (first-install page) or `okbin-nosignal.snap` (TV, the frontend default now).
+- Path that works: first-install page -> `EXIT` (ch0.3) opens the quit dialog -> `OK` on "Ja" -> NO SIGNAL (OSD window 1360x768, pitch 2720, drawn at the address in GOP window-4 registers; the frontend surface now follows the +0xA0 height / +0xA4 pitch registers).
+- Keypad (two ADC channels, four keys each): ch0 = RIGHT/VOL+, LEFT/VOL-, MENU (0.2), EXIT (0.3); ch1 = OK, UP, DOWN, POWER (1.3). MENU on NO SIGNAL opens the main menu (Sendersuche, Bild, Ton, Zeit, Sperre, Konfiguration), RIGHT walks the tabs, DOWN+OK enters a page.
+- There is no local SOURCE key. IR input is accepted into the PM IR FIFO (7B4D guard relaxed to bit 4 because the OKbin firmware leaves 0x18) but the firmware never pops it (`pm_ir_fifo_pops` stays 0), so SOURCE stays open.
+- Fixes needed on the way: copro GE queue status (RIU+0x501C) now comes from the shared GE model; copro `0xBF200000` RIU alias; demod reset release (0x1F206900=0) sets mailbox byte 0x1F224C00 to 0xFF; stretch phase `0x1000` accepted for enlargements with ratio <= 0x100.
+- Still open: starting the channel scan (first-install `OK` -> Sendersuche) reaches the scan page, then the demod init (`8057743C -> 805DF0C8`) reads its table pointer from an uninitialised stack slot holding the message code 1 and faults (TLB miss at vaddr 1). Whether the original hardware survives this is unknown.
+
+## 2026-12-06: Blaupunkt SOURCE works (IR as pulse periods)
+The OKbin firmware decodes NEC itself from a 16-bit period latch at RIU 7B55:7B54 (ISR 80576AF4 on FIQ 59). `--exploratory-ir-period-receiver CUSTOM` queues the 33 periods of a frame
+(leader 4650, bit0 1125, bit1 2250; custom hi, lo, cmd, ~cmd) and raises FIQ 59 per period. The firmware accepts custom 0x007F (807A793C) or 0x8890 (807A7538, factory remote).
+Sweep of all 256 command bytes (custom 0x007F, screenshot ~150 M instructions after the key; popups close themselves, a late screenshot misses them): raw 0x53 = SOURCE (Eingangsquelle list),
+0x57 MENU, 0x44 subtitles, 0x10/0x5A favourites, 0x1E/0x5F volume, 0x0A standby. Custom 0x8890: 0x0E SW Information, 0x18 Factory Settings, 0x46 menu. Map: configs/input/okbin-ir-keymap.tsv.

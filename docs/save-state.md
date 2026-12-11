@@ -73,6 +73,23 @@ a PM status bit) without a 15-minute cold boot; process-configured hypotheses ar
 written before the option lines were stored cannot be loaded this way and must be re-saved (load without the flag,
 `--save-state` again).
 
+What the fingerprint leaves out, and why: an option is excluded when it describes the **run or the host**, not the
+hardware. That covers output and observation paths (`--summary`, `--record-trace`, …), run-length budgets
+(`--max-instructions`, `--max-*-instructions`, `--pm51-instruction-budget`), side-core scheduling ratios
+(`--or1k-`/`--avd-`/`--vd-dispatch-divider`, `--exploratory-dvbt-timer-divider`) and **host file paths**
+(`--opaque-read-policy`, `--exploratory-usb-pendrive`, `--exploratory-input-picture`, the coprocessor dump paths). Paths
+used to be fingerprinted, which made every checkpoint fail to load after the repository was moved or a file was copied
+elsewhere — moving a file changed the machine-state identity. The same rule is applied to snapshots already on disk: the
+old lines are stripped before the comparison, so an existing checkpoint survives the change.
+
+A file's *content* is a different question from its path, and it is checked separately where it matters: `--firmware` is
+excluded from the fingerprint and the firmware digest is verified from the `meta` section. The policy and pendrive images
+are labelled hypotheses whose content is **not** yet digest-checked, so loading a snapshot with a different image of the
+same kind is currently not detected.
+
+When a load is rejected the message names the offending option lines — what the snapshot had and this run does not, and
+the reverse — instead of only reporting that configurations differ.
+
 ## Verification
 
 * `tests/snapshot_regression.py`: uninterrupted vs. restored run on the connected configuration — every summary field and

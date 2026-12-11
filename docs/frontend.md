@@ -16,3 +16,56 @@ settings you choose, starts the emulator with `--frontend-shm` (protocol: `front
 Speed (headless, snapshot state, this PC): the 8051 co-processor models dominated the run time; the instruction length now comes from a table instead of formatted disassembly (summaries byte-identical): 6.4 -> 12.2 M dispatches/s
 at 16 cycles per instruction; 31 M/s at 4 and 39 M/s at 2 (less co-processor work per dispatch). Live picture: composed only when the GOP memory changed, capped by wall time (`--preview-max-fps`).
 Tools: `frontend/bench.py` (speed), `tools/host_profile.py` (which host functions burn the time), `tools/key_sweep_native.py` + `tools/make_dtv_state.py` (single-key sweeps), `frontend/grab_ui.py` / `selftest.py`.
+
+## Linux presenters (X11 window / console framebuffer)
+
+The desktop builds used to have a window only on Windows: `src/ui/native_window.cpp` compiles to stubs everywhere
+else, so a Linux build drew only through `native/linux/native_window_linux.cpp` and wrote straight into `/dev/fb0`,
+which does nothing on a normal desktop session. `tools/linux-build.sh` builds the emulator on Linux; the presenter is
+now chosen at build time in `CMakeLists.txt`:
+
+| build | presenter | notes |
+|---|---|---|
+| Windows | `src/ui/native_window.cpp` | Win32, unchanged |
+| Linux with X11 found | `native/linux/native_window_x11.cpp` | real window, goes through XWayland on a Wayland session |
+| Linux without X11 | `native/linux/native_window_linux.cpp` | console framebuffer (`/dev/fb0`) + evdev keys |
+
+Both Linux binaries (`manta` and `manta_native_linux`) get the window. The X11 presenter opens at the guest's aspect
+ratio (capped at 1280x960), is resizable, scales with nearest-neighbour, letterboxes with the same neutral checker as the
+other presenters, and draws only published guest pixels. `--window-preview-selftest FILE.bmp` exercises the presenter end
+to end with a synthetic buffer and saves the client area.
+
+### Keyboard focus: the window never steals it
+
+An emulator window that grabs the keyboard is hostile: it pulls the keyboard out of whatever you are doing and every key
+you type goes to the TV. The X11 presenter therefore does **not** fight the window manager:
+
+* it asks for focus **once** when it appears, and again only when you **click** it;
+* it never polls for focus and never re-requests it behind your back;
+* the keyboard grab exists but is **opt-in only** (`MANTA_WINDOW_KEYGRAB=1`), and only while the pointer is over the window.
+
+Keys it accepts while focused: M MENU, S SOURCE, ESC EXIT, ENTER OK, arrows, P POWER, I INFO, F1..F5 source select,
+digits, K/N/B on-screen keyboard / network / browser.
+
+### Focus-free remote: the named pipe
+
+The recommended way to drive the TV while another application keeps the keyboard. One remote function name per line:
+
+```sh
+echo MENU  > /tmp/manta-remote-$(id -u).fifo
+printf 'DOWN\nDOWN\nOK\n' > /tmp/manta-remote-$(id -u).fifo
+```
+
+The path is printed at start-up and can be overridden with `MANTA_REMOTE_FIFO`. Names are the same as the key map
+(`configs/input/ir-keymap.tsv`), plus the run-time models (`dtv-stations=...`, `atv-stations=...`, `usb-insert=FILE`,
+`input-picture=FILE`, `hdmi-signal=MODE`). Because the FIFO goes straight to the emulator's remote queue, it needs no
+focus, no window and no keyboard, and works headless.
+
+**A remote key needs an IR key map.** `deliverIrFunction` looks each function up in `--ir-keymap`; without one it logs
+"no raw IR byte is mapped for this function" and drops the key silently. When the option is absent the emulator tries
+`configs/input/ir-keymap.tsv` and `outputs/manta-emulator/configs/input/ir-keymap.tsv` **relative to the current working
+directory** — so a run started from a build directory outside the repository has no key map and no key does anything.
+Pass `--ir-keymap /path/to/configs/input/ir-keymap.tsv` explicitly when the working directory is not the repository.
+
+Note that under Wayland a screen-capture tool such as `ffmpeg -f x11grab` on the root window returns black; that is a
+compositor property, not a blank window. Read the window's own pixels instead (`XGetImage`, as the selftest capture does).

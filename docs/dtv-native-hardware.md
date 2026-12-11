@@ -113,7 +113,8 @@ explicitly ideal, uncalibrated post-FEC input model, not an OFDM decoder.
 Its half-raster capture window and fixed64QAM/2/3/8K/GI1/32 transmitter
 parameters are assumptions. It owns only documented silicon AGC/DCR/mode/TPS/
 P-sync observations; it never writes software status2070/23E0 or mailbox
-replies. No packets are delivered to TSP yet and no channels are received.
+replies. The separate opt-in [TSP packet path](dtv-tsp-transport.md) now delivers
+actual bytes to the original TSP; channel reception is still unproven.
 
 Restoring an active original VD MCU now reinstalls its board callbacks without
 resetting guest state. The original-ISR probe verifies byte-identical device
@@ -163,16 +164,20 @@ Manual Tuning panel shows CH47 and NO SIGNAL. See
 Static evidence now pins packet-processing instructions in the original TSP
 image: packet-ready210214 bit8, controller210200, filter-id21021C, DMA count
 210224 and launch210218. Original MIPS save/restore loops independently anchor
-48 PID registers and the section-bank layout. The next transport implementation
-should supply the hardware packet window/DMA to that native program, letting
-the original TSP perform section assembly and publish its own messages.
+48 PID registers and the section-bank layout. The candidate transport now
+supplies the hardware packet window/DMA to that native program. The paced
+connected run delivers238 packets and5,278 section bytes by2.15B MIPS; the
+original program assembles sections, checks CRC and posts its own notification.
+The original AEON acknowledges that notification through its native interrupt
+path. This establishes transport progress, not a stored channel or decoded TV.
 
-Establish the remaining CP boot hardware semantics, then observe real digital
-tuner programming and its IF/bandwidth configuration. Build an RF/multiplex
-input and TSP packet/PID/section-DMA path driven by guest registers. Feed actual
-transport packets so original firmware parses PAT/PMT/SDT/EIT and stores its
-own channels/names. Compressed picture playback also needs the native video
-decoder hardware path; an ATV/HDMI picture overlay is not DTV decoding.
+Next resolve acquisition hardware observations and startup uncertainty. With
+explicit private-SRAM/TOP-reset hypotheses, the original MCU reaches FEC6 then
+stops at3443 on213D bit0; ordinary unknown startup contents remain guarded at
+0637. Original MIPS only accepts software FEC state0B, never supplied by the
+host. Native PAT/PMT/SDT/EIT parsing and stored channels/names still need proof.
+Compressed picture playback also needs the native video decoder hardware path;
+an ATV/HDMI picture overlay is not DTV decoding.
 
 A private FFmpeg MPEG-TS fixture at `work/dtv-inputs/dtv-one.ts` is transmitter
 input only. Its service metadata is not evidence that the emulator receives it.

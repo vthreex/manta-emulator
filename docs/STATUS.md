@@ -1,52 +1,139 @@
-# Status (2026-11-12)
+# Status (2026-12-11)
 
 What the emulator does today with the **original, unmodified firmware**. Every row says how the result is obtained:
 
 - **real**: the original firmware does the work on emulated hardware.
 - **exploratory**: a labelled, opt-in model answers for hardware that is not emulated.
 - **missing**: not done.
+- **unverified**: present in the tree or built externally, but not verified end-to-end in this session.
 
-The older status page (2026-10-18) and the chronological logs are in [history/](history/).
+Older status pages and session logs live in [history/](history/).
+
+---
 
 ## MStar MSD309 (Manta LCD4214)
 
+*(Table carried from the 2026-11-12 verified baseline; MStar LCD4214 was not re-tested in the 2026-12-01..04 Sunplus session.)*
+
 | Area | State | How | Notes |
 |---|---|---|---|
-| Boot from the reset vector to the NO SIGNAL screen | works | real | Recompiled native engine: desktop ~50 s, web ~90 s. [native-cold-boot](native-cold-boot.md) |
-| Save states | works | real | Load in ~1 s; full-machine, checksummed. [save-state](save-state.md) |
-| Menus, source list, INFO, factory/hotel/lock menus | works | real | Drawn by the firmware's own ZUI through the emulated GE/GOP |
+| Boot from reset vector to NO SIGNAL screen | works | real | Recompiled native engine: desktop ~50 s, web ~90 s ([native-cold-boot](native-cold-boot.md)) |
+| Save states | works | real | Load in ~1 s; full-machine, checksummed ([save-state](save-state.md)) |
+| Menus, source list, INFO, factory/hotel/lock menus | works | real | Drawn by the firmware's own ZUI through emulated GE/GOP |
 | Remote | works | real IR path | Proven keys: [ir-key-semantics](ir-key-semantics.md). Unproven: VOL, INDEX, ZOOM, REVEAL, HOLD, RADIO, L/R, REPEAT |
-| USB pendrive: media player browsing, software update to "Success." | works | real driver, exploratory USB device | [usb-pendrive](usb-pendrive.md). Photo (JPEG) and video playback: missing |
-| HDMI input (still picture) | works | exploratory signal | The firmware detects and names the mode and unmutes. The picture goes through the firmware's colour matrix. [hdmi-input-model](hdmi-input-model.md) |
-| 3D (side by side / top-bottom from HDMI) | works | exploratory | Key raw 0x00. The output is a 50/50 eye mix (assumed passive panel) |
+| USB pendrive: media player browsing, SW update to "Success." | works | real driver, exploratory USB device | [usb-pendrive](usb-pendrive.md). Photo (JPEG) and video playback: missing |
+| HDMI input (still picture) | works | exploratory signal | Firmware detects/names the mode and unmutes; picture passes through firmware colour matrix ([hdmi-input-model](hdmi-input-model.md)) |
+| 3D (SBS / TB from HDMI) | works | exploratory | Key raw `0x00`; 50/50 eye mix (assumed passive panel) |
 | ATV: tuner, search, fine tune, picture, interference | works | exploratory tuner + station model | [atv-tuner-model](atv-tuner-model.md) |
-| ATV teletext | partly | exploratory VBI feed, real decoder | Written by another model and not reviewed. [atv-teletext-model](atv-teletext-model.md) |
-| DTV: lock, scan, channel names, now/next EPG, clock | works | real firmware + exploratory demodulator/TS input | [dtv-demod-model](dtv-demod-model.md) |
-| DTV video | works | real routing + exploratory MPEG-2 decode (libmpeg2) | The firmware's own PID filter chooses the stream. Shown at the stream's frame rate; black until the first picture |
-| Sound (any source) | missing | the audio DSP is not emulated | For free DTV channels the model answers "audio decoding" so the firmware does not show NO SIGNAL |
-| AV / SCART / S-Video / YPbPr / VGA inputs | missing | no signal models | They show NO SIGNAL |
+| ATV teletext | partly | exploratory VBI feed, real decoder | Written by another model and not reviewed ([atv-teletext-model](atv-teletext-model.md)) |
+| DTV: lock, scan, channel names, now/next EPG, clock | works | real firmware + exploratory demod/TS input | [dtv-demod-model](dtv-demod-model.md) |
+| DTV video | works | real routing + exploratory MPEG-2 decode (`libmpeg2`) | Firmware PID filter selects stream; displayed at stream frame rate; black until first picture |
+| Sound (any source) | missing | audio DSP not emulated | For free DTV channels the model answers "audio decoding" so firmware does not show NO SIGNAL |
+| AV / SCART / S-Video / YPbPr / VGA inputs | missing | no signal models | Show NO SIGNAL |
 | POWER / standby | unknown | not re-tested since 2026-10-20 | Last run stopped at an unmodelled PM register |
 | REC / timeshift | missing | not tried | |
-| Graphics-engine stretch filter, alpha, dither | partly | exploratory | Pixels are not verified against a real set |
+| GE stretch filter, alpha, dither | partly | exploratory | Pixels not verified against a real set |
 
-### Live firmware in the browser
-`site/` → **Live firmware** runs the same native engine compiled to WebAssembly. It starts from a save state and takes inputs from the
-tabbed panel under the TV (USB stick, HDMI, Antenna, DTV with your own MPEG-2 `.ts` clip). In the DTV channel view the native desktop
-engine runs at about 23 M instructions/s; the browser is roughly half of that.
+### Browser build (`site/`)
+`site/live/` runs the recompiled MStar engine as WebAssembly from a save state with tabbed inputs (USB, HDMI, Antenna, DTV). Native desktop speed on DTV was measured at ~23 M instructions/s (2026-11-12); browser ~half that. Not re-tested in this session.
 
-## Sunplus SPHE8600 (Manta LED4202, Shivaki STV-24LED14)
-Kernel boot, SPI-flash model, application start and DirectFB 1.1.0 initialisation work. The original menus render and can be navigated
-through an exploratory GPU FIFO executor. [sunplus-sphe8600-architecture](sunplus-sphe8600-architecture.md),
-[sunplus-boot-and-gpu-notes](sunplus-boot-and-gpu-notes.md).
+### Blaupunkt TP.MSD309.BP85 (OKbin)
+An exploratory board preset exists in `frontend/emulator_session.py` (`work/checkpoints/okbin-nosignal.snap`, ADC keypad + IR SOURCE). Uncommitted changes in `src/`, `frontend/`, `configs/input/okbin-ir-keymap.tsv`, and `evidence/blaupunkt/` exist in the working tree from parallel work and were **not verified** in this session.
 
-## Tests (measured 2026-11-12)
-- `core_tests`: **4,478 checks pass** (build target `core_tests`; needs no firmware).
-- Python regression drivers in `tests/` need the original firmware image and Windows tooling. They were not all re-run for this page.
-- No CI job builds or tests on push yet; the only workflow deploys the site.
+---
 
-## Known structural debts (from an outside review, 2026-11-12)
-- `Msd309Machine` (src/board/machine.cpp, ~3.9k lines) and the MMIO read dispatcher should be split by peripheral.
-- `Options` (~190 fields) and the hand-kept option sets in `src/main.cpp` should become a declarative registry.
-- No CI, no sanitizer or fuzz jobs. Most regressions need the private firmware image.
-- `src/input` and `src/inputs` both exist.
-- `firmware/` contains the original vendor images: the redistribution question is open (owner's decision).
+## Sunplus SPHE8600 — Manta LED4202 (`CV9202H`)
+
+Verified on `sunplus_run_v3.exe` (block-hook mode, `--cold-boot`, `--hyp work/sunplus-stv/hyp-v2.tsv`, firmware `Manta_en_country1.bin`).
+
+| Area | State | How | Notes |
+|---|---|---|---|
+| Full cold boot from raw SPI flash reset | works | real CPU/ROM stages + exploratory `HW_HUFF_JR` (`0xBFFE3800`) + exploratory `hyp-v2.tsv` | Stage-1 `0x2f6c` (`18,796 B`) -> `HW_HUFF` 16-bit rotate-XOR CBC descrambler + RFC 1951 DEFLATE -> `355,328 B` stage-2 (`Go OS 2.110`, `main code correct`, `bootloader correct`) -> LZMA `mainSys` -> eCos + DirectFB 1.1.0 -> `1216x660` LUT8 OSD (`osd=04a17a00`, `clut=05cbf4b8`) |
+| Clean boot without auto-opening Menu | works | exploratory (`hyp-v2.tsv`) | `0xBFFE83E0 = 0x000000ff` (SARADC keypad 3.3 V idle pull-up; `0x00` held front-panel MENU down on boot); `0xBFFE0000 = 0x00000002` (normal consumer boot; `0x1 == IOP[8]` previously triggered Factory Aging Mode at `0x8004bda4`) |
+| Floating `SCART / No Signal` OSD box on cold boot | works | real firmware UI + exploratory MMIO (`hyp-v2.tsv`) | `0xBFFE8CE8 = 0x00000001` (TVD CVBS/SCART sync `(reg & 7) == 1` -> `NO_SIGNAL`); `0xBFFE02BC or 0x00004000` (GPIO 14 active-low front-panel key `0x1006` idle HIGH; `0` spammed 448 phantom keys resetting the No Signal timer `0x812e16b4`); `0xBFFF1270 = 0x0000003f` (standby SARADC ch2 idle). Pure cold boot (zero keys) fires `ATV_GLOBAL_EVENT_NO_SIGNAL` (`0x812e54fc`) + `0x3008` (`0x812e55e4`) and bounces `SCART / No Signal` (`PopMsg_OpenMenu` `0x812b0554`, 12 moves in 45k idles, `gpuKicks=161`) |
+| Hardware Blue Screen background (`--bg-fn`) | works | exploratory hook on real firmware call | `--bg-fn 0x800502b8` hooks `SetBgColor(R, G, B)`, captures `(a0, a1, a2)`, sets `m.gpu.dirty = true`, and blends transparent OSD pixels over `(bgR, bgG, bgB)` in SHM and `--save-osd`. Verified `bg=(0,0,255)` on SCART, ATV, and HDMI 1 |
+| Source switching (`SOURCE` menu, ATV, DTV, HDMI 1) | works | real firmware UI + exploratory MMIO | `0xBFFEA044 = 0x000000ff` (TPI H-period high byte non-zero) fixes the `divu` divide-by-zero trap at `0x80d58028` (`ra=0x80d921d8`) when switching to ATV. Verified: ATV -> `ATV / No Signal` on Blue Screen (`gpuKicks=197`), DTV -> `DTV / Database Empty`, HDMI 1 -> Blue Screen `(0,0,255)` |
+| Menus, remote event injection (`--key-fn 0x80cee834`), persistent SPI NVRAM (`--nvram`) | works | real UI, exploratory GPU FIFO + key injection | See [sunplus-sphe8600-architecture](sunplus-sphe8600-architecture.md) and [sunplus-boot-and-gpu-notes](sunplus-boot-and-gpu-notes.md) |
+| Factory menu macro (`--factory-fn 0x8004fab0`, `SOURCE 2 5 8 0`) | unverified | exploratory | Present in `tools/sunplus_run.cpp` and `frontend/emulator_session.py` (added after Dec 4); not tested in this session |
+| Fast-mode cold boot (`sunplus_run_v4.exe` / `--hle-udelay`) | unverified | exploratory | See Work in Progress below |
+| Boot logo in Control Centre | exploratory | host JPEG extract | `sunplus_extract_boot_logo()` extracts the embedded JPEG from SPI flash; guest hardware JPEG decode is not emulated |
+| Video/signal inputs, audio, USB/media playback | missing | no models | Inputs show Blue Screen / No Signal or Database Empty |
+
+---
+
+## Sunplus SPHE8600 — Shivaki STV-24LED14 (`CV9202`)
+
+Verified on `sunplus_run_v3.exe` (block-hook mode, `--cold-boot`, `--hyp work/sunplus-stv/hyp-v2.tsv`, firmware `STV-24LED14.BIN`).
+
+| Area | State | How | Notes |
+|---|---|---|---|
+| Full cold boot from raw SPI flash reset | works | real ROM stages + exploratory `HW_HUFF_JR` + `hyp-v2.tsv` | Stage-1 `0x302c` (`18,796 B`) -> `353,280 B` stage-2 -> LZMA `mainSys` -> DirectFB 1.1.0 -> `1216x660` LUT8 OSD (`osd=04a7aa00`, `clut=05b217b0`, `gpuKicks=187`) |
+| Floating `SCART / Нет сигнала` OSD box on cold boot | works | real firmware UI + exploratory MMIO | Verified on pure cold boot with zero injected keys; `bg=(0,0,0)` matches Shivaki's Blue Screen=Off default |
+| `--bg-fn` hook & remote keys | partly / unverified | exploratory | Wired in `frontend/emulator_session.py`: `--key-fn 0x80d42c34`, `--bg-fn 0x80050dec`, `--clut-addr 0x85b217b0`, `--state-follow 0x80dd80e4:0xBFFE1DB0 --state-default 1`. `SOURCE` menu verified; Blue Screen toggle and ATV/DTV/HDMI switches not re-tested |
+| Fast-mode cold boot (`sunplus_run_v4.exe` / `--hle-udelay`) | unverified | exploratory | `--hle-udelay 0x8007d0e0 --hle-udelay 0x80181bdc` wired in `frontend/emulator_session.py`; not verified in this session |
+
+---
+
+## `--bg-fn` `SetBgColor` Hook & Blue Screen / Source Switching Summary
+
+- **Mechanism (`tools/sunplus_run.cpp`):** `--bg-fn HEX` hooks the firmware's `SetBgColor(R, G, B)` entry point, reads `a0` (R), `a1` (G), `a2` (B), updates `m.bgR/bgG/bgB`, and sets `m.gpu.dirty = true`. Both `publishShm()` (live Control Centre) and `--save-osd` composite transparent LUT8 OSD pixels over `(m.bgR, m.bgG, m.bgB)` instead of hardcoded dark grey `(16, 20, 28)`.
+- **Board addresses (wired in `frontend/emulator_session.py`):**
+  - Manta LED4202: `--bg-fn 0x800502b8` (note: this function writes RGB directly to guest RAM at `gp - 0x1ac7` = `0x8020abd9..0x8020abdb`)
+  - Shivaki STV-24LED14: `--bg-fn 0x80050dec`
+- **Required MMIO hypotheses (currently in out-of-repo `work/sunplus-stv/hyp-v2.tsv`, NOT yet synced to `configs/sunplus/hyp-003-boot-kind-b.tsv`):**
+  - `0xBFFE83E0 0x000000ff` — SARADC keypad idle pull-up
+  - `0xBFFE02BC or 0x00004000` — GPIO 14 front-panel key idle HIGH
+  - `0xBFFF1270 0x0000003f` — standby SARADC ch2 idle pull-up
+  - `0xBFFE8CE8 0x00000001` — TVD CVBS/SCART sync `NO_SIGNAL`
+  - `0xBFFEA044 0x000000ff` — TPI H-period high byte (prevents ATV `divu` crash at `0x80d58028`)
+  - `0xBFFE0000 0x00000002` — normal consumer boot (exits Factory Aging Mode)
+
+---
+
+## Work In Progress: `sunplus_run` Fast Mode / Idle-Loop Skip / v4 Speed Work
+
+### Why `sunplus_run_v3.exe` was slow
+1. Global `UC_HOOK_BLOCK` (`onBlock`) disabled Unicorn/QEMU TCG block chaining and invoked C++ on every basic block (~321M calls per 45k-idle Manta cold boot).
+2. `--realtime-after 20000` slept `std::this_thread::sleep_for(milliseconds(2))` on every idle tick. On Windows (15.6 ms default timer quantum), each idle slept ~15.6 ms (~64 idles/s, ~10x slower than realtime once booted).
+
+### What was changed in `tools/sunplus_run.cpp`
+- Added `fastMode` (active whenever `--watch`, `--uart-in`, `--writes` are absent and `--max-blocks` is 0 or `>= 100e9`):
+  - Skips global `UC_HOOK_BLOCK`.
+  - Uses 1-address `UC_HOOK_CODE` hooks for `--bg-fn` and `--state-follow` (using a `sfReadsLeft = 8` counter in `regValue()` instead of `m.blocks - m.sfLast`).
+  - Clears external IRQ lines immediately in `regValue()` when the ISR reads the pending register (`pendLeft`).
+- Replaced per-idle `sleep_for(2ms)` with `steady_clock` wall-clock pacing (1,000 idles/s target, sleeping 1 ms only when >16 ms ahead) and `idles`-based key cadence (`keyGap`).
+- Slice execution + `WAIT` detection:
+  - Attempt 1 (`sliceInsns = 5,000,000`, `isAtWait()` checking only `*pc`): **hung >30 s** because Unicorn exits MIPS `WAIT` (`0x42000020` at `0x801ff588`) with `pc` at `WAIT + 4` (`0x801ff58c`), so `isAtWait()` was always false.
+  - Attempt 2 (`sliceInsns = 0`, no `CP0_COUNT` ticking outside `WAIT`): **hung >25 s** because SPHE8600 early boot polls `CP0_COUNT` in `udelay()` busy-wait loops without `WAIT`.
+  - Attempt 3 (current `tools/sunplus_run.cpp`): `sliceInsns = 10,000,000` with `isAtWait()` checking both `p` and `p - 4` for `0x42000020`.
+- **Additional changes present on disk in `tools/sunplus_run.cpp` & `frontend/emulator_session.py` (Dec 4–6, unverified in this session):**
+  - `--hle-udelay` hooks (`0x8007bfb0`, `0x80181008` for Manta LED4202; `0x8007d0e0`, `0x80181bdc` for Shivaki STV-24LED14) that advance `CP0_COUNT` by `min(us, 10000) * udelayTicksPerUs` and return `0` immediately.
+  - Spin-loop detector in the slice loop (`curPc` within ±8 bytes across slices switches to 2,000-insn slices with exponential `tickCount` warp) and `SUNPLUS_PROGRESS` / `SUNPLUS_TRACE` debug env vars.
+  - `sunplus_runner()` in `frontend/emulator_session.py` now prefers `work/build-sunplus/sunplus_run_v4.exe`.
+
+### Benchmark numbers so far
+- **`sunplus_run_v3.exe` (global `UC_HOOK_BLOCK`, no `--realtime-after`):**
+  - Manta LED4202 cold boot to 45k idles (`321M` blocks): ~25–30 s wall-clock headless.
+  - Shivaki STV-24LED14 cold boot to 45k idles (`252M` blocks): ~20–25 s wall-clock headless.
+  - Live Control Centre with `--realtime-after 20000`: post-boot speed throttled to ~64 idles/s by Windows' 15.6 ms sleep granularity.
+- **`sunplus_run_v4.exe` (fast mode):** **No passing benchmark recorded yet** (attempts 1 & 2 timed out at 30 s and 25 s; attempt 3 + Dec 4–6 `--hle-udelay`/spin-detector build has not been benchmarked or verified in this session).
+
+### Exact next steps
+1. Verify `work/build-sunplus/sunplus_run_v4.exe` matches current `tools/sunplus_run.cpp` (rebuild `sunplus_run` and restage if needed) and run a timed headless Manta LED4202 cold-boot benchmark (`--cold-boot`, `--max-idle 45000`, `--hyp work/sunplus-stv/hyp-v2.tsv`, `--bg-fn 0x800502b8`, `--hle-udelay 0x8007bfb0 --hle-udelay 0x80181008`, `--save-osd ...`). Confirm `uc=OK`, `bg=(0,0,255)`, `gpuKicks` ~161, and visible `SCART / No Signal` box, and record wall-clock seconds.
+2. Run the same timed verification on Shivaki STV-24LED14 (`--bg-fn 0x80050dec`, `--hle-udelay 0x8007d0e0 --hle-udelay 0x80181bdc`) and verify interactive key latency in the Qt Control Centre.
+3. If `sliceInsns = 10,000,000` (non-zero `count` in `uc_emu_start`) still prevents Unicorn TCG block chaining and leaves boot slow, test switching `sliceInsns` to `0` once `--hle-udelay` covers all `CP0_COUNT` busy-waits (or after `idles > 0`), and check whether replacing `--bg-fn`'s `UC_HOOK_CODE` with a direct RAM read (`0x8020abd9` on Manta) improves JIT speed.
+4. Copy the verified `work/sunplus-stv/hyp-v2.tsv` fixes into a tracked file in `configs/sunplus/` and update `frontend/emulator_session.py` to use it as the default (instead of depending on out-of-repo `work/sunplus-stv/hyp-v2.tsv`).
+
+---
+
+## Tests & CI
+- CI workflow (`.github/workflows/ci.yml`) builds `manta`, `sunplus_run`, and `core_tests` with Windows MinGW via `tools/bootstrap.ps1` and runs CTest on every push/PR.
+- `core_tests`: **4,478 checks passed** when last measured (2026-11-12); not re-run in this session.
+- Python regression drivers in `tests/` require the original firmware images and were not run in this session.
+
+## Known structural debts
+- `Msd309Machine` (`src/board/machine.cpp`) and the MMIO read dispatcher should be split by peripheral.
+- `Options` and the hand-kept option sets in `src/main.cpp` should become a declarative registry.
+- Both `src/input` and `src/inputs` exist.
+- `firmware/` contains original vendor images (redistribution policy is an open owner decision).
+- Multiple unrelated uncommitted changes (MStar/Blaupunkt/Linux/frontend/Sunplus) currently coexist in the working tree and need to be split cleanly before committing.
