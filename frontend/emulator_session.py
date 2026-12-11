@@ -31,7 +31,9 @@ def find_repo_root():
 
 REPO = find_repo_root()
 PKG = Path(getattr(sys, '_MEIPASS', '')) if FROZEN else Path(__file__).resolve().parents[1]
-ORIGINAL_SHA256 = None   # computed lazily from work/firmware-original.bin (the verified original image)
+ORIGINAL_SHA256 = None        # computed lazily from work/firmware-original.bin (full 8 MB image)
+ORIGINAL_CODE_SHA256 = None   # first 0x161258 bytes (boot ROM + stage2 + compressed runtime) — matches native_runner.cpp codeMismatch()
+NATIVE_CODE_END = 0x161258
 
 
 def sha256_file(path):
@@ -42,6 +44,19 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def sha256_prefix(path, length):
+    h = hashlib.sha256()
+    rem = length
+    with open(path, 'rb') as f:
+        while rem > 0:
+            chunk = f.read(min(rem, 1 << 20))
+            if not chunk:
+                break
+            h.update(chunk)
+            rem -= len(chunk)
+    return h.hexdigest() if rem == 0 else ''
+
+
 def original_sha():
     global ORIGINAL_SHA256
     if ORIGINAL_SHA256 is None:
@@ -50,13 +65,102 @@ def original_sha():
     return ORIGINAL_SHA256
 
 
+def original_code_sha():
+    global ORIGINAL_CODE_SHA256
+    if ORIGINAL_CODE_SHA256 is None:
+        p = REPO / 'work' / 'firmware-original.bin'
+        ORIGINAL_CODE_SHA256 = sha256_prefix(p, NATIVE_CODE_END) if p.exists() else ''
+    return ORIGINAL_CODE_SHA256
+
+
+def code_matches_original(path):
+    """True when the executable code region (0x0..0x161258) matches the verified stock image (e.g. custom boot-logo Manta firmware)."""
+    try:
+        ref = original_code_sha()
+        return bool(ref) and sha256_prefix(path, NATIVE_CODE_END) == ref
+    except OSError:
+        return False
+
+
+_CAP_CACHE = {}
+
+
+def binary_capabilities(exe_path):
+    """Inspect an emulator binary once (cached by path+mtime) to know which optional flags it supports."""
+    p = Path(exe_path) if exe_path else None
+    if not p or not p.is_file():
+        return set()
+    try:
+        st = p.stat()
+        key = (str(p.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return set()
+    if key in _CAP_CACHE:
+        return _CAP_CACHE[key]
+    caps = set()
+    try:
+        blob = p.read_bytes()
+        for flag in (
+            '--frontend-shm', '--native-cpu', '--native-cold-boot', '--exploratory-dtv-demod', '--exploratory-pll-tuner',
+            '--exploratory-ge-line', '--exploratory-bdma-crc-miu', '--exploratory-bdma-mem-copy',
+            '--exploratory-fast-jit', '--exploratory-video-plane', '--exploratory-menu-no-autoexit',
+            '--exploratory-skip-zui-timers',
+            '--exploratory-provenance-extensions', '--load-state-allow-extra-options',
+            '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
+            '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
+            '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane',
+        ):
+            if flag.encode('ascii') in blob:
+                caps.add(flag)
+    except OSError:
+        pass
+    _CAP_CACHE[key] = caps
+    return caps
+
+
 def emulator_candidates():
-    out = []
-    for rel in ('work/build-irq/manta_native_full.exe', 'work/build/manta_native_full.exe', 'work/build/manta.exe'):
+    """Return existing emulator binaries ordered by capability (DTV + native first) then newest mtime."""
+    found = []
+    seen = set()
+    for rel in (
+        'work/build-mvop/manta_native_full.exe',
+        'work/build-irq/manta_native_full.exe',
+        'work/build/manta_native_full.exe',
+        'work/build-irq/manta.exe',
+        'work/build/manta.exe',
+        'outputs/manta-emulator/bin/manta.exe',
+    ):
         p = REPO / rel
-        if p.exists():
-            out.append(str(p))
-    return out
+        if p.is_file():
+            rp = str(p.resolve())
+            if rp not in seen:
+                seen.add(rp)
+                caps = binary_capabilities(rp)
+                score = (
+                    1 if '--exploratory-dtv-demod' in caps else 0,
+                    1 if '--native-cpu' in caps else 0,
+                    1 if '--frontend-shm' in caps else 0,
+                    p.stat().st_mtime,
+                )
+                found.append((score, str(p)))
+    found.sort(key=lambda x: x[0], reverse=True)
+    return [p for _, p in found]
+
+
+def best_emulator(current=''):
+    """Keep current if it exists and supports the full frontend flag set; otherwise pick the best available binary."""
+    cands = emulator_candidates()
+    if current and Path(current).is_file():
+        caps = binary_capabilities(current)
+        if '--exploratory-dtv-demod' in caps and '--frontend-shm' in caps:
+            return current
+        if not cands:
+            return current
+        best_caps = binary_capabilities(cands[0])
+        if len(best_caps) > len(caps):
+            return cands[0]
+        return current
+    return cands[0] if cands else current
 
 
 @dataclass
@@ -84,10 +188,15 @@ class Settings:
     on_top: bool = False
     show_plane: bool = True
     fast_jit: bool = False              # EXPLORATORY: Unicorn JIT without per-instruction provenance/bookkeeping (any image, much faster, not strict)
-    bringup: bool = True                # other firmware images: apply the labelled bring-up hypotheses (docs/other-board-bringup.md)
+    boot_logo: bool = True              # EXPLORATORY: hardware JPD + OpenRISC coprocessor for native JPEG boot logo
+    sunplus_country: int = -1           # -1 = flash default, 1 = English, 11 = Russian, etc. (patches user-data byte 0x3e6da2 on temp copy)
+    bringup: bool = False               # legacy bool (superseded by bringup_profile)
+    bringup_profile: str = 'manta'      # manta (clean, no BP flags) | blaupunkt (OKbin bring-up flags) | none
     remote_mode: str = 'keys'
     board: str = 'manta'                # manta | blaupunkt (see BOARDS)
     board_state: dict = field(default_factory=dict)   # last used machine settings per board, restored when switching back
+    disabled_flags: list = field(default_factory=list)  # flag entries ("--flag" or "--flag=val") explicitly removed by user
+    custom_flags: list = field(default_factory=list)    # extra flag entries ("--flag" or "--flag val") explicitly added by user
 
     def save(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -105,12 +214,15 @@ class Settings:
                 s.board = 'blaupunkt'     # settings saved before the board switch existed: take the board's preset, not the old mix
                 for k, v in board_preset('blaupunkt').items():
                     setattr(s, k, v)
+            if 'bringup_profile' not in d:
+                s.bringup_profile = 'blaupunkt' if s.board == 'blaupunkt' else 'manta'
         except Exception:
             pass
+        s.emulator = best_emulator(s.emulator)
         return s
 
 
-FRAME_FPS = {'smooth': 60, 'normal': 30, 'economy': 15, 'minimal': 5}
+FRAME_FPS = {'smooth': 30, 'normal': 20, 'economy': 12, 'minimal': 5}
 
 
 # The profile carries the EXPLORATORY generated PAL test signal (colour bars behind the OSD). With no input connected the analog front end has no
@@ -135,44 +247,218 @@ def default_snapshot(st):
     return str(REPO / 'work' / 'checkpoints' / ('atv-boot.snap' if st.analog_input == 'pal-test' else 'no-signal-ready-v2.snap'))
 
 
-def build_command(st: Settings, shm_name: str):
-    """Returns (program, args). Hardware/hypothesis flags come from configs/frontend/profile-original.json, unchanged."""
+def group_args(args):
+    """Group a flat argv list into [(flag, value_or_None), ...] pairs for display & add/remove editing."""
+    items = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok.startswith('--') and i + 1 < len(args) and not args[i + 1].startswith('--'):
+            items.append((tok, args[i + 1]))
+            i += 2
+        else:
+            items.append((tok, None))
+            i += 1
+    return items
+
+
+def flag_key(flag, val):
+    return flag if val is None else f'{flag} {val}'
+
+
+def apply_flag_overrides(args, disabled_flags, custom_flags):
+    """Remove any user-disabled flags (by exact 'flag val' or bare 'flag') and append custom flags."""
+    disabled = set(disabled_flags or ())
+    out = []
+    for flag, val in group_args(args):
+        if flag in disabled or flag_key(flag, val) in disabled:
+            continue
+        out.append(flag)
+        if val is not None:
+            out.append(val)
+    if custom_flags:
+        import shlex
+        for entry in custom_flags:
+            if entry and entry.strip():
+                out.extend(shlex.split(entry.strip()))
+    return out
+
+
+def sunplus_runner():
+    for rel in ('work/build-sunplus/sunplus_run_v4.exe', 'work/build-sunplus/sunplus_run_v3.exe', 'work/build-sunplus/sunplus_run_v2.exe', 'work/build-sunplus/sunplus_run.exe', 'work/build-mvop/sunplus_run.exe', 'work/build-irq/sunplus_run.exe'):
+        p = REPO / rel
+        if p.is_file():
+            return str(p)
+    return ''
+
+
+def sunplus_with_country(flash_path, country):
+    """If country >= 0, return a temp copy of the Sunplus flash dump with user-data country byte 0x3e6da2 set (no code touched)."""
+    if country < 0:
+        return flash_path
+    import tempfile
+    fp = Path(flash_path)
+    data = bytearray(fp.read_bytes())
+    if len(data) == 0x400000 and 0x3e6da2 < len(data):
+        data[0x3e6da2] = country & 0xff
+        out = Path(tempfile.gettempdir()) / f'sunplus_c{country}_{fp.name}'
+        out.write_bytes(data)
+        return str(out)
+    return flash_path
+
+
+def sunplus_extract_boot_logo(flash_path):
+    """Extract the embedded 1920x1080 JPEG boot logo from a Sunplus CV9202 flash dump as a QImage (or None)."""
+    try:
+        data = Path(flash_path).read_bytes()
+    except OSError:
+        return None
+    i = 0
+    while True:
+        j = data.find(b'\xff\xd8\xff', i)
+        if j < 0:
+            return None
+        img = QImage.fromData(data[j:j + 262144])
+        if not img.isNull() and img.width() >= 640 and img.height() >= 360:
+            return img
+        i = j + 3
+
+
+def sunplus_unpack_kernel(flash_path, board='sunplus_manta'):
+    """Return path to the unpacked ~10 MB LZMA kernel blob for a Sunplus flash dump (cached in temp if custom)."""
+    import lzma, tempfile
+    fp = Path(flash_path)
+    if board == 'sunplus_manta':
+        pre = REPO / 'work' / 'sunplus-led4202' / 'blobs' / 'lzma_059070.bin'
+        if pre.is_file() and fp.name.lower() in ('manta_en_country1.bin', 'manta_led4202_cv9202h-a39_25q32fv.bin', 'sunplus-manta-led4202-cv9202h.bin'):
+            return str(pre)
+    elif board == 'sunplus_shivaki':
+        pre = REPO / 'work' / 'sunplus-stv' / 'blobs' / 'lzma_054070.bin'
+        if pre.is_file() and fp.name.lower() in ('stv-24led14.bin', 'sunplus-shivaki-stv-24led14.bin'):
+            return str(pre)
+    cache = Path(tempfile.gettempdir()) / f'sunplus_kernel_{sha256_prefix(fp, 0x100000)[:12]}.bin'
+    if cache.is_file() and cache.stat().st_size > 1_000_000:
+        return str(cache)
+    img = fp.read_bytes()
+    best = b''
+    i = 0x40000
+    while i < min(len(img) - 13, 0x120000):
+        if img[i] == 0x5d and img[i + 1:i + 3] == b'\x00\x00' and img[i + 8:i + 13] == b'\x00\x00\x00\x00\x00':
+            try:
+                d = lzma.LZMADecompressor(lzma.FORMAT_ALONE)
+                r = d.decompress(img[i:i + 0x400000])
+                if d.eof and len(r) > len(best):
+                    best = r
+                    if len(best) > 8_000_000:
+                        break
+            except Exception:
+                pass
+        i += 1
+    if best:
+        cache.write_bytes(best)
+        return str(cache)
+    return ''
+
+
+def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True):
+    """Returns (program, args). Supports MStar MSD309 (Manta/Blaupunkt) and Sunplus SPHE8600 (LED4202/Shivaki)."""
+    if st.board in ('sunplus_manta', 'sunplus_shivaki'):
+        program = sunplus_runner()
+        fw = st.firmware or board_image(st.board)
+        fw = sunplus_with_country(fw, st.sunplus_country)
+        hyp = REPO / 'work' / 'sunplus-stv' / 'hyp-v2.tsv'
+        if not hyp.is_file():
+            hyp = PKG / 'configs' / 'sunplus' / 'hyp-003-boot-kind-b.tsv'
+        args = [
+            fw, '--cold-boot', '--cpu', '24kec', '--flash-xip', '0x18000000',
+            '--readback', '--unknown-zero', '--map-iop',
+            '--iop-set', '0x1eec=0x98000000', '--iop-set', '0x0=0', '--iop-set', '0x8=1',
+            '--irq-vec', '0x48', '--poll-limit', '50000000', '--max-idle', '400000000',
+            '--max-blocks', '400000000000', '--gpu', '--hyp', str(hyp),
+            '--realtime-after', '20000', '--frontend-shm', shm_name,
+        ]
+        if st.board == 'sunplus_shivaki':
+            args += ['--key-fn', '0x80d42c34', '--bg-fn', '0x80050dec', '--clut-addr', '0x85b217b0',
+                     '--state-follow', '0x80dd80e4:0xBFFE1DB0', '--state-default', '1',
+                     '--hle-udelay', '0x8007d0e0', '--hle-udelay', '0x80181bdc']
+        else:
+            args += ['--key-fn', '0x80cee834', '--bg-fn', '0x800502b8', '--clut-addr', '0x85cbf4b8',
+                     '--hle-udelay', '0x8007bfb0', '--hle-udelay', '0x80181008',
+                     '--factory-fn', '0x8004fab0']
+        if st.nvram:
+            args += ['--nvram', st.nvram]
+        if st.extra_args.strip():
+            import shlex
+            args += shlex.split(st.extra_args)
+        if apply_user_removals:
+            args = apply_flag_overrides(args, st.disabled_flags, st.custom_flags)
+        return program, args
+    program = best_emulator(st.emulator)
+    caps = binary_capabilities(program)
     prof = json.loads((PKG / 'configs' / 'frontend' / 'profile-original.json').read_text())
-    args = list(prof['args'])
+    # Drop broken literal <repo-root> --summary path from profile-original.json (crashes on Windows)
+    raw_prof = list(prof['args'])
+    args = []
+    i = 0
+    while i < len(raw_prof):
+        if raw_prof[i] == '--summary' and i + 1 < len(raw_prof) and '<repo-root>' in raw_prof[i + 1]:
+            i += 2
+            continue
+        args.append(raw_prof[i])
+        i += 1
     if st.analog_input != 'pal-test':
         args = without_test_signal(args)
-    # EXPLORATORY axis-aligned GE line model (docs/factory-menu.md): the factory (8202) and hotel (4578) windows draw their frames with GE line
-    # commands; without it the machine stops there ("GE raster primitive/mode unsupported")
-    if '--exploratory-ge-line' not in args:
+    # Only append optional exploratory flags that the target binary actually supports
+    if '--exploratory-ge-line' in caps and '--exploratory-ge-line' not in args:
         args.append('--exploratory-ge-line')
-    # EXPLORATORY BDMA MIU->CRC32 model (docs/factory-menu.md): the USB software update checks the copied MERGE.BIN with BDMA mode 0x330;
-    # without it the machine stops there ("unsupported BDMA command or bounds")
-    if '--exploratory-bdma-crc-miu' not in args:
+    if '--exploratory-bdma-crc-miu' in caps and '--exploratory-bdma-crc-miu' not in args:
         args.append('--exploratory-bdma-crc-miu')
-    # after the CRC pass the updater copies the image header to the stack with BDMA mode 0x3030 (MIU0 -> MIU0, EXPLORATORY model)
-    if '--exploratory-bdma-mem-copy' not in args:
+    if '--exploratory-bdma-mem-copy' in caps and '--exploratory-bdma-mem-copy' not in args:
         args.append('--exploratory-bdma-mem-copy')
-    # EXPLORATORY PLL tuner slave on the tuner I2C bus (docs/atv-tuner-model.md); stations come at run time (atv-stations=...)
-    if '--exploratory-pll-tuner' not in args:
+    if '--exploratory-pll-tuner' in caps and '--exploratory-pll-tuner' not in args:
         args.append('--exploratory-pll-tuner')
-    # EXPLORATORY DVB-T: demodulator mailbox model + generated transport stream (docs/dtv-demod-model.md); replace it at run time with dtv-stations=...
-    if '--exploratory-dtv-demod' not in args:
+    if '--exploratory-dtv-demod' in caps and '--exploratory-dtv-demod' not in args:
         args += ['--exploratory-dtv-demod', '--exploratory-dtv-stations', '682|8|' + (PKG / 'configs' / 'dtv' / 'example-mux.ts').as_posix(),
                  '--candidate-tsp-packets', '--exploratory-tsp-packet-cycles', '60000']
-        if '--exploratory-provenance-extensions' not in args:
+        if '--exploratory-provenance-extensions' in caps and '--exploratory-provenance-extensions' not in args:
             args.append('--exploratory-provenance-extensions')
+        use_real_copro = st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps
         for h in ['1f225dd8:ff:00+init', '1f225cbc:ff:00+init', '1f206728:ff:00+ack', '1f206729:ff:00+ack', '1f004074:ff:00+init', '1f004075:ff:00+init', '1f203600:ff:00+init', '1f203601:ff:00+init', '1f225cb0:ff:00+init', '1f205e78:ff:00+init@1', '1f205e79:f4:00+init@1', '1f203fe1:01:01+rmw', '1f206700:01:00+ack']:
+            if use_real_copro and h.startswith(('1f206700:', '1f206728:', '1f206729:')):
+                continue
             args += ['--exploratory-mmio-bits', h]
     fw = st.firmware or str(REPO / 'work' / 'firmware-original.bin')
     args = ['--firmware', fw] + args
     try:
         if sha256_file(fw) != original_sha():
             args.append('--unverified-firmware')
-            args += ['--stuck-poll-limit', '20000000']
-            if st.bringup:
-                args += ['--exploratory-mstar-timer', '50', '--exploratory-miu1-done', '2000', '--exploratory-spi-status', '0', '--exploratory-miu1-alias-at', '60000000', '--exploratory-pm51-register-storage', '--pm51-instruction-budget', '100000000000', '--exploratory-mmio-bits', '1f001d84:08:08', '--exploratory-mmio-bits', '1f006008:01:01', '--exploratory-self-clearing-bit', '1f260d85:01', '--exploratory-self-clearing-bit', '1f2631e9:01', '--exploratory-self-clearing-bit', '1f2631f9:01', '--exploratory-self-clearing-bit', '1f264705:01', '--exploratory-tsp-dma-shift', '8', '--exploratory-bdma-mem-copy', '--max-or1k-instructions', '100000000000', '--exploratory-ge-fill-ignore-reg00', '0x8006',
-                         '--pm51-dispatch-divider', '256', '--exploratory-self-clearing-bit', '1f206728:ff', '--exploratory-self-clearing-bit', '1f206729:ff',
-                         '--exploratory-gop-surface', 'r1f240684:952x700:1904', '--exploratory-fast-jit']
+            bp_mode = st.bringup_profile or ('blaupunkt' if st.board == 'blaupunkt' else 'manta')
+            if bp_mode == 'manta':
+                args += ['--stuck-poll-limit', '20000000']
+            elif bp_mode == 'blaupunkt':
+                # The no-ACK scenario requires the original IDMA path (machine.cpp rejects it otherwise), so drop both together.
+                args = [a for a in args if a not in ('--candidate-audio-idma', '--exploratory-audio-no-ack')]
+                args += [
+                    '--stuck-poll-limit', '20000000',
+                    '--exploratory-mstar-timer', '50', '--exploratory-miu1-done', '2000', '--exploratory-spi-status', '0',
+                    '--exploratory-miu1-alias-at', '60000000', '--exploratory-pm51-register-storage',
+                    '--pm51-instruction-budget', '100000000000',
+                    '--exploratory-mmio-bits', '1f001d84:08:08', '--exploratory-mmio-bits', '1f006008:01:01',
+                    '--exploratory-self-clearing-bit', '1f260d85:01', '--exploratory-self-clearing-bit', '1f2631e9:01',
+                    '--exploratory-self-clearing-bit', '1f2631f9:01', '--exploratory-self-clearing-bit', '1f264705:01',
+                    '--exploratory-tsp-dma-shift', '8', '--exploratory-bdma-mem-copy',
+                    '--max-or1k-instructions', '100000000000', '--exploratory-ge-fill-ignore-reg00', '0x8006',
+                    '--pm51-dispatch-divider', '256',
+                    # 1f206728/9 (the 0x5678 handshake bytes) are NOT self-clearing any more: the original coprocessor firmware polls them for 0x78/0x56 and
+                    # acknowledges by clearing them itself; clearing them on every guest write hid the handshake from it and left every later MIPS->coprocessor
+                    # mailbox request (e.g. the first-install scan start) unanswered.
+                    '--exploratory-gop-surface', 'r1f240684:952x700:1904', '--exploratory-fast-jit',
+                ]
+                if '--sar-keymap' in caps:
+                    args += ['--sar-keymap', (PKG / 'configs' / 'input' / 'sar-keymap.tsv').as_posix()]
+                if '--exploratory-ir-period-receiver' in caps:
+                    # Remote keys (SOURCE ...) arrive as NEC pulse periods; custom code 0x007F is what the firmware accepts.
+                    args += ['--exploratory-ir-period-receiver', '0x7f', '--ir-keymap', (PKG / 'configs' / 'input' / 'okbin-ir-keymap.tsv').as_posix()]
     except OSError:
         pass
     def override(flag, value):
@@ -184,6 +470,12 @@ def build_command(st: Settings, shm_name: str):
     cold = st.start_mode != 'snapshot' or not stock
     if cold:
         override('--exploratory-cpi', st.cpi)
+        if '--avd-dispatch-divider' in caps and '--avd-dispatch-divider' not in args:
+            args += ['--avd-dispatch-divider', '256']
+        if '--vd-dispatch-divider' in caps and '--vd-dispatch-divider' not in args:
+            args += ['--vd-dispatch-divider', '256']
+    if '--fast-mmio' in caps and '--fast-mmio' not in args:
+        args.append('--fast-mmio')
     if st.miu1_mb != 128:
         args += ['--miu1-mb', str(st.miu1_mb)]
     if st.miu0_mb != 128:
@@ -197,26 +489,44 @@ def build_command(st: Settings, shm_name: str):
         args += ['--load-state', st.snapshot, '--load-state-allow-extra-options']
         if st.cpi != 16:
             args += ['--exploratory-cpi-after-load', str(max(2, st.cpi))]
-    if st.fast_jit and st.engine != 'native' and '--exploratory-fast-jit' not in args:
-        args += ['--exploratory-fast-jit']
-    if st.engine == 'native' and not cold:     # the native engine only takes over from a saved state
-        args += ['--native-cpu']
-    if st.video_plane != 'none':
-        args += ['--exploratory-video-plane', st.video_plane]
-        if st.colour_key == 'edge':
-            args += ['--exploratory-gop-black-colorkey-edge']
-        elif st.colour_key == 'full':
-            args += ['--exploratory-gop-black-colorkey']
-    if st.menu_stays_open:
+    if st.fast_jit and st.engine != 'native' and '--exploratory-fast-jit' in caps:
+        if '--exploratory-fast-jit' not in args:
+            args += ['--exploratory-fast-jit']
+        # Fast JIT disables per-instruction bit provenance, which trips --candidate-gop-palette at 0x8053A210
+        args = [a for a in args if a != '--candidate-gop-palette']
+    if st.engine == 'native' and '--native-cpu' in caps:
+        if not cold:
+            args += ['--native-cpu']
+        elif (not unverified_image or code_matches_original(fw)) and '--native-cold-boot' in caps:
+            args += ['--native-cpu', '--native-cold-boot']
+    if st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps:
+        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane'):
+            if fl in caps and fl not in args:
+                args.append(fl)
+        if '--exploratory-copro-mips-irq' in caps and '--exploratory-copro-mips-irq' not in args:
+            args += ['--exploratory-copro-mips-irq', '104']
+    if '--exploratory-video-plane' in caps:
+        vp = st.video_plane if st.video_plane != 'none' else ('black' if st.colour_key != 'none' else 'none')
+        if vp != 'none':
+            args += ['--exploratory-video-plane', vp]
+            if st.colour_key == 'edge':
+                args += ['--exploratory-gop-black-colorkey-edge']
+            elif st.colour_key == 'full':
+                args += ['--exploratory-gop-black-colorkey']
+    if st.menu_stays_open and '--exploratory-menu-no-autoexit' in caps:
         args += ['--exploratory-menu-no-autoexit']
+        if '--exploratory-skip-zui-timers' in caps:
+            args += ['--exploratory-skip-zui-timers']
     if st.nvram:
         args += ['--nvram', st.nvram]
-    args += ['--max-instructions', str(int(st.budget_billions * 1e9)), '--preview-interval-log2', '14', '--preview-max-fps', str(FRAME_FPS.get(st.frame_rate, 30)),
+    args += ['--max-instructions', str(int(st.budget_billions * 1e9)), '--preview-interval-log2', '18', '--preview-max-fps', str(FRAME_FPS.get(st.frame_rate, 20)),
              '--frontend-shm', shm_name]
     if st.extra_args.strip():
         import shlex
         args += shlex.split(st.extra_args)
-    return st.emulator, args
+    if apply_user_removals:
+        args = apply_flag_overrides(args, st.disabled_flags, st.custom_flags)
+    return program, args
 
 
 # Board presets: what "switch board" changes. The firmware image, how the machine starts, the engine and every hypothesis flag follow from the image
@@ -226,16 +536,39 @@ BOARDS = {
         'label': 'Manta LCD4214 (stock firmware)',
         'keymap': 'ir-keymap.tsv',
         'preset': {'firmware': '', 'start_mode': 'snapshot', 'snapshot': '', 'engine': 'native', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128, 'pm51_divider': 32,
-                   'or1k_divider': 128, 'budget_billions': 8.0, 'bringup': True, 'fast_jit': False},
+                   'or1k_divider': 128, 'budget_billions': 8.0, 'bringup_profile': 'manta', 'fast_jit': False},
         'remote_hint': 'IR remote (original firmware key path). Dotted outline = no verified IR code yet.',
     },
     'blaupunkt': {
         'label': 'Blaupunkt TP.MSD309.BP85 (OKbin, exploratory)',
         'keymap': 'sar-keymap.tsv',
         'image_candidates': ['work/firmware-okbin.bin', '<downloads>/OKbin.bin'],
-        'preset': {'start_mode': 'snapshot', 'snapshot': 'work/checkpoints/okbin-app-up.snap', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
-                   'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup': True, 'fast_jit': True},
-        'remote_hint': 'Local keypad (ADC) keys: arrows, VOL+/-, CH+/-, MENU. Each press is held ~20 M dispatches, so expect a short delay. Dotted outline = not mapped.',
+        'preset': {'start_mode': 'snapshot', 'snapshot': 'work/checkpoints/okbin-nosignal.snap', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
+                   'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup_profile': 'blaupunkt', 'fast_jit': True},
+        'remote_hint': 'Local keypad (ADC) keys: arrows, VOL+/-, CH+/-, MENU, EXIT, OK, POWER. Each press is held ~20 M dispatches, so expect a short delay. Starts at the NO SIGNAL screen; MENU opens the main menu. SOURCE is sent as an IR frame (opens the Eingangsquelle popup, which closes itself after a few seconds); dotted outline = not mapped.',
+    },
+    'sunplus_manta': {
+        'label': 'Manta LED4202 (Sunplus SPHE8600, CV9202H)',
+        'keymap': 'sunplus',
+        'image_candidates': [
+            'work/sunplus-led4202/Manta_en_country1.bin',
+            'work/sunplus-led4202/Manta_LED4202_CV9202H-A39_25Q32FV.bin',
+            'outputs/manta-emulator/firmware/sunplus-manta-led4202-cv9202h.bin',
+        ],
+        'preset': {'start_mode': 'cold', 'snapshot': '', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
+                   'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup_profile': 'none', 'fast_jit': False, 'boot_logo': True},
+        'remote_hint': 'Sunplus SPHE8600 event keys: MENU, arrows, OK, EXIT, SOURCE, VOL+/-, CH+/-, POWER (~9s cold boot).',
+    },
+    'sunplus_shivaki': {
+        'label': 'Shivaki STV-24LED14 (Sunplus SPHE8600, CV9202)',
+        'keymap': 'sunplus',
+        'image_candidates': [
+            'work/sunplus-stv/STV-24LED14.BIN',
+            'outputs/manta-emulator/firmware/sunplus-shivaki-stv-24led14.bin',
+        ],
+        'preset': {'start_mode': 'cold', 'snapshot': '', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
+                   'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup_profile': 'none', 'fast_jit': False, 'boot_logo': True},
+        'remote_hint': 'Sunplus SPHE8600 (Shivaki STV-24LED14) event keys: MENU, arrows, OK, EXIT, SOURCE, VOL+/-, POWER.',
     },
 }
 
@@ -246,13 +579,15 @@ def board_image(board):
     for c in b.get('image_candidates', []):
         p = Path(c) if os.path.isabs(c) else REPO / c
         if p.exists():
-            dest = REPO / 'work' / 'firmware-okbin.bin'
-            if not dest.exists() and p != dest:
-                try:
-                    dest.write_bytes(p.read_bytes())
-                except OSError:
-                    return str(p)
-            return str(dest if dest.exists() else p)
+            if board == 'blaupunkt':
+                dest = REPO / 'work' / 'firmware-okbin.bin'
+                if not dest.exists() and p != dest:
+                    try:
+                        dest.write_bytes(p.read_bytes())
+                    except OSError:
+                        return str(p)
+                return str(dest if dest.exists() else p)
+            return str(p)
     return ''
 
 
@@ -266,15 +601,19 @@ def board_preset(board):
 
 
 def load_keymap_functions(board='manta'):
+    km = BOARDS.get(board, BOARDS['manta'])['keymap']
+    if km == 'sunplus':
+        return {'MENU', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'OK', 'EXIT', 'SOURCE', 'VOL_UP', 'VOL_DOWN', 'CH_UP', 'CH_DOWN', 'POWER', 'MUTE', 'INFO', 'EPG', 'SMART_P', 'SMART_S', 'SLEEP', 'TTX'} | {'DIGIT_%d' % i for i in range(10)}
     fns = set()
-    p = PKG / 'configs' / 'input' / BOARDS.get(board, BOARDS['manta'])['keymap']
-    try:
-        for line in p.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith('#'):
-                fns.add(line.split()[0])
-    except OSError:
-        pass
+    for name in ([km, 'okbin-ir-keymap.tsv'] if board == 'blaupunkt' else [km]):
+        p = PKG / 'configs' / 'input' / name
+        try:
+            for line in p.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    fns.add(line.split()[0])
+        except OSError:
+            pass
     return fns
 
 
@@ -289,12 +628,13 @@ class Session(QObject):
         super().__init__()
         self.proc = None
         self.shm = None
+        self._frame_buf = bytearray()
         self.seq = 0
         self.frames = 0
         self.flags = 0
         self.shm_name = ''
         self.timer = QTimer(self)
-        self.timer.setInterval(16)
+        self.timer.setInterval(33)
         self.timer.timeout.connect(self._poll)
         self.last_disp = (0, 0.0)
         self.paused = False
@@ -396,13 +736,18 @@ class Session(QObject):
                 pass
         if sb != se or se == self.seq or w == 0 or h == 0 or w * h > MAX_PIXELS:
             return
-        data = bytes(m[HEADER:HEADER + w * h * 4])
+        nbytes = w * h * 4
+        if len(self._frame_buf) != nbytes:
+            self._frame_buf = bytearray(nbytes)
+        mv = memoryview(m)
+        self._frame_buf[:] = mv[HEADER:HEADER + nbytes]
+        mv.release()
         magic, ver, sb2, se2, *_ = _HDR.unpack_from(m, 0)
         if sb2 != se or se2 != se:        # the writer started the next frame while we copied: try again next tick
             return
         self.seq = se
         self.frames += 1
-        img = QImage(data, w, h, w * 4, QImage.Format_ARGB32).copy()   # alpha 0xFF guest pixel, 0 backdrop (video plane)
+        img = QImage(self._frame_buf, w, h, w * 4, QImage.Format_RGB32).copy()
         raw = bytes(m[40:40 + 256]).split(b'\0', 1)[0].decode('utf-8', 'replace')
         desc = bytes(m[296:296 + 480]).split(b'\0', 1)[0].decode('utf-8', 'replace')
         self.frame.emit(img)
