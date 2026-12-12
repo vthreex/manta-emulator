@@ -3514,7 +3514,7 @@ void Msd309Machine::publishPreview() const {
       blue=false;why="setting: guest Blue Screen setting unreadable -> black";
       constexpr uint32_t setting=0x006fbd85;
       constexpr uint32_t inputSrcAddr=0x006f8f8c;
-      if(flash_.stockDigest()=="471e1f1c284e3c0fc9af68be0d8a79d0d635e0a1cca31066cd1e6df91e406d83" && dramBacking_.size()>setting && !preservedBits_.memoryUnknown(setting) && !unknownObservations_.bytes().contains(setting)){
+      if(flash_.stockCode() && dramBacking_.size()>setting && !preservedBits_.memoryUnknown(setting) && !unknownObservations_.bytes().contains(setting)){
         uint32_t srcType=0;
         if(dramBacking_.size()>=inputSrcAddr+4) std::memcpy(&srcType, dramBacking_.data()+inputSrcAddr, 4);
         if(srcType==34u || srcType==36u){

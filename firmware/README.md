@@ -11,6 +11,11 @@ The firmware is **not** covered by this repository's licence. The copyright in i
 its owners (the TV's maker and the vendors of the code inside it). If you are a rights holder
 and want it removed, open an issue and it will be taken down.
 
+## Preset image: `manta-lcd4214-preset.bin`
+The same stock firmware with a different saved settings/channel database only (ATV programme 1 at 55.25 MHz and the example DTV
+programmes already tuned, Blue Screen Off), written by the stock firmware itself in the emulator. SHA-256
+`fd626f93415578bb47015791973a62b82d26db30029ce9c651cabe525a6d7db3`. Not the original dump: see `docs/firmware-preset.md`.
+
 Other firmware images (other boards, dumps, saved machine states) are deliberately not included:
 supply your own and see `docs/other-board-bringup.md`.
 
