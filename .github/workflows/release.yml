@@ -81,6 +81,8 @@ jobs:
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
           $env:QT_QPA_PLATFORM = 'offscreen'; $env:MANTA_NO_UPDATE_CHECK = '1'
+          # the installed LCD4214 engine boots the preset with the app's own command line (native cold boot: needs the patched engine)
+          if ($env:BUNDLE_FIRMWARE -eq 'true') { python tools/windows/smoke_boot.py $dir; if ($LASTEXITCODE -ne 0) { throw 'installed engine does not boot' } }
           $app = Start-Process -FilePath (Join-Path $dir 'MantaControl.exe') -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "MantaControl.exe exited early (code $($app.ExitCode))" }
