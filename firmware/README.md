@@ -11,8 +11,13 @@ The firmware is **not** covered by this repository's licence. The copyright in i
 its owners (the TV's maker and the vendors of the code inside it). If you are a rights holder
 and want it removed, open an issue and it will be taken down.
 
-Other firmware images (other boards, dumps, saved machine states) are deliberately not included:
-supply your own and see `docs/other-board-bringup.md`.
+Other firmware images (other boards' dumps) are not included: supply your own and see `docs/other-board-bringup.md`.
+
+## Where these images ship
+Besides this folder, the images in it are distributed inside: the Windows installer `MantaEmulator-Setup-v<version>.exe`
+(`<install folder>\firmware\`, plus the LCD4214 live save state and `manta_native_full.exe`, which is this firmware statically
+recompiled), the Android APK (recompiled firmware + live save state) and the GitHub Pages live build (`site/live/`).
+The same rights notice applies to all of them; on a takedown request they are removed from releases too.
 
 ## Sunplus SPHE8600 images (Cultraview CV9202 boards)
 Used by `tools/sunplus_run.cpp` and documented in `docs/sunplus-sphe8600-architecture.md`. Same rights notice as above.

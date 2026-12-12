@@ -1,9 +1,9 @@
 name: Release
 # Releases happen on their own: bump the version in VERSION (e.g. 1.2.0) and merge to master, and this builds the Windows emulator, runs the
 # tests and publishes release v<VERSION>. Pushing a tag like v1.2.0, or running it by hand with a tag name, still works too.
-# Windows ships as ONE file, MantaEmulator-Setup-v<VERSION>.exe (Inno Setup, per-user, no admin): the Qt Control Centre + emulator
-# binaries. Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py). It contains no
-# firmware images: bring your own dump (see firmware/README.md).
+# Windows ships as ONE file, MantaEmulator-Setup-v<VERSION>.exe (Inno Setup, per-user, no admin): the Qt Control Centre, emulator
+# binaries and (BUNDLE_FIRMWARE) the firmware images from firmware/, the live save state and the native engine (recompiled
+# firmware). Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py).
 # Pull requests that touch the installer build it and the APK as workflow artifacts without publishing anything.
 # The Android APK is attached too (built in parallel, uploaded once the Windows job has created the release). Like the Android app
 # workflow artifact and the GitHub Pages live build, the APK carries the recompiled firmware and the live save state.
@@ -25,6 +25,10 @@ on:
         default: true
 permissions:
   contents: write
+env:
+  # 'true' ships the stock firmware, the live save state and the native engine (recompiled firmware) inside the Windows installer,
+  # as the Android APK and the GitHub Pages live build already do. 'false': no firmware in any form in the installer.
+  BUNDLE_FIRMWARE: 'true'
 jobs:
   windows-release:
     runs-on: windows-latest
@@ -56,16 +60,22 @@ jobs:
         shell: pwsh
         run: |
           "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Recompile the firmware for the native engine (native/gen)
+        if: env.BUNDLE_FIRMWARE == 'true'
+        run: python android/tools/prepare_gen.py
       - name: Build and run the native tests
         shell: pwsh
-        run: ./tools/bootstrap.ps1 -Targets manta,sunplus_run,core_tests
+        run: |
+          $targets = if ($env:BUNDLE_FIRMWARE -eq 'true') { 'manta,manta_native_full,sunplus_run,core_tests' } else { 'manta,sunplus_run,core_tests' }
+          ./tools/bootstrap.ps1 -Targets $targets
       - name: Install the app's Python packages
         shell: pwsh
         run: python -m pip install --disable-pip-version-check PySide6 pyinstaller
       - name: Build the installer
         shell: pwsh
         run: |
-          $setup = ./tools/windows/build_installer.ps1 -Version $env:TAG.Substring(1) -OutDir dist | Select-Object -Last 1
+          $fw = @{}; if ($env:BUNDLE_FIRMWARE -eq 'true') { $fw.WithFirmware = $true }
+          $setup = ./tools/windows/build_installer.ps1 -Version $env:TAG.Substring(1) -OutDir dist @fw | Select-Object -Last 1
           "PKG=$setup" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Smoke-test the installer (silent install, app starts, silent re-install over it, uninstall)
         shell: pwsh
@@ -75,7 +85,9 @@ jobs:
             $p = Start-Process -FilePath $env:PKG -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\setup$pass.log" -Wait -PassThru
             if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup$pass.log"; throw "setup pass $pass exit $($p.ExitCode)" }
           }
-          foreach ($f in 'MantaControl.exe', '_internal\VERSION', 'bin\manta.exe', 'bin\sunplus_run.exe', 'configs', 'licenses', 'source', 'work') {
+          $need = @('MantaControl.exe', '_internal\VERSION', 'bin\manta.exe', 'bin\sunplus_run.exe', 'configs', 'licenses', 'source', 'work\pm-ir-fifo-replay-policy.tsv', 'outputs\manta-emulator\configs\diagnostics')
+          if ($env:BUNDLE_FIRMWARE -eq 'true') { $need += 'bin\manta_native_full.exe', 'firmware\manta-lcd4214-original.bin', 'work\checkpoints\live-no-signal.snap' }
+          foreach ($f in $need) {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
           $env:QT_QPA_PLATFORM = 'offscreen'; $env:MANTA_NO_UPDATE_CHECK = '1'

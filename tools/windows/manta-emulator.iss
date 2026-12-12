@@ -4,7 +4,8 @@
 ; The stage folder holds the PyInstaller app (MantaControl.exe + _internal\), bin\ (emulator exes + DLLs), configs\, licenses\, source\.
 ; Per-user install (no admin prompt) so the app can update itself silently: frontend/updater.py runs this installer with
 ;   /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH
-; No firmware is included: put your own dump at <install folder>\work\firmware-original.bin or pick it in the app.
+; Firmware only when built with build_installer.ps1 -WithFirmware (release.yml BUNDLE_FIRMWARE); otherwise put your own dump at
+; <install folder>\work\firmware-original.bin or pick it in the app.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -56,6 +57,7 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Dirs]
+; user data (own firmware dumps, save states, NVRAM) lives here and survives updates and uninstall
 Name: "{app}\work"; Flags: uninsneveruninstall
 Name: "{app}\work\checkpoints"; Flags: uninsneveruninstall
 

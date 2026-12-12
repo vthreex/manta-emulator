@@ -38,7 +38,7 @@ Sunplus boot logos (recovered from the flash images), the 632-bitmap OSD atlas a
 
 - **Browser:** open the showcase page, choose **Live firmware**, press Start.
 - **Android:** the app in `android/` (Material 3, arm64, no root needed): the same recompiled firmware and live profile as the browser, as native code. Build with `cd android && ./gradlew assembleRelease`, or grab `manta-tv-v<version>-android-arm64.apk` from [Releases](../../releases) (also the APK artifact of the *Android app* workflow). See [docs/android-app.md](docs/android-app.md).
-- **Windows app:** download `MantaEmulator-Setup-v<version>.exe` from [Releases](../../releases) and run it (installs per user, no admin). It updates itself from GitHub Releases when a new version is out (Help > Check for updates does it by hand). No firmware inside: put your dump at `<install folder>\work\firmware-original.bin` or pick it in the app.
+- **Windows app:** download `MantaEmulator-Setup-v<version>.exe` from [Releases](../../releases) and run it (installs per user, no admin). It updates itself from GitHub Releases when a new version is out (Help > Check for updates does it by hand). It ships the stock LCD4214 firmware, a ready save state and the fast native engine (like the Android APK and the live page), so it starts on the Manta LCD4214 out of the box.
 - **Desktop GUI from source:** `python frontend/manta_control.py` (Qt control centre: remote, inputs, machine settings, live preview). See [docs/frontend.md](docs/frontend.md).
 - **Command line** (native engine from a save state, headless):
 

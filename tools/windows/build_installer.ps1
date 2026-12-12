@@ -1,9 +1,14 @@
 # Builds the one-file Windows installer MantaEmulator-Setup-v<VERSION>.exe (Inno Setup 6) from an already built tree.
 # Needs: build/manta.exe etc. (tools/bootstrap.ps1), Python with PySide6 + PyInstaller, Inno Setup 6 (installed via choco if missing).
-#   ./tools/windows/build_installer.ps1 [-Version 1.2.1] [-OutDir dist]
+#   ./tools/windows/build_installer.ps1 [-Version 1.2.1] [-OutDir dist] [-WithFirmware]
+# -WithFirmware also ships the stock firmware images (<app>/firmware/), the live save state (<app>/work/checkpoints/) and
+# manta_native_full.exe (the fast engine: the stock firmware recompiled into the exe, so it is firmware too). Build it first with
+#   python android/tools/prepare_gen.py; ./tools/bootstrap.ps1 -Targets manta,manta_native_full,sunplus_run,core_tests
+# Without it the installer carries no firmware in any form, and manta_native_full.exe is left out even if it was built.
 param(
     [string]$Version = '',
-    [string]$OutDir = 'dist'
+    [string]$OutDir = 'dist',
+    [switch]$WithFirmware
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -21,10 +26,24 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force "$stage/bin", "$stage/licenses", "$stage/source" | Out-Null
 Copy-Item -Recurse build/pyi-dist/MantaControl/* $stage
 $exes = 0
-foreach ($exe in @('manta_native_full.exe', 'manta.exe', 'sunplus_run.exe')) { if (Test-Path "build/$exe") { Copy-Item "build/$exe" "$stage/bin/"; $exes++ } }
+$wanted = @('manta.exe', 'sunplus_run.exe')
+if ($WithFirmware) {
+    if (-not (Test-Path build/manta_native_full.exe)) { throw '-WithFirmware needs build/manta_native_full.exe (prepare_gen.py + bootstrap)' }
+    $wanted = @('manta_native_full.exe') + $wanted
+}
+foreach ($exe in $wanted) { if (Test-Path "build/$exe") { Copy-Item "build/$exe" "$stage/bin/"; $exes++ } }
 if ($exes -eq 0) { throw 'no emulator executables in build/ (run tools/bootstrap.ps1 first)' }
 Copy-Item build/.deps/engine/lib/*.dll "$stage/bin/"
 Copy-Item -Recurse configs "$stage/"
+# run-time files the emulator profiles name relative to the working folder (the app runs emulators from the install folder)
+New-Item -ItemType Directory -Force "$stage/work/checkpoints", "$stage/outputs/manta-emulator/configs" | Out-Null
+Copy-Item site/live/files/pm-ir-fifo-replay-policy.tsv "$stage/work/"
+Copy-Item -Recurse configs/diagnostics "$stage/outputs/manta-emulator/configs/"
+if ($WithFirmware) {
+    New-Item -ItemType Directory -Force "$stage/firmware" | Out-Null
+    Copy-Item firmware/*.bin, firmware/README.md "$stage/firmware/"
+    Copy-Item site/live/state.snap "$stage/work/checkpoints/live-no-signal.snap"
+}
 Copy-Item README.md, LICENSE, VERSION "$stage/"
 Copy-Item third_party/UNICORN-COPYING, third_party/UNICORN-COPYING.LGPL2, third_party/WINPTHREADS-COPYING "$stage/licenses/"
 Copy-Item -Recurse third_party/gcc-runtime-licenses "$stage/licenses/"
