@@ -594,7 +594,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if (t == "--exploratory-copro-mips-irq" || t == "--exploratory-copro-jpd-dump" || t == "--exploratory-copro-capture" || t == "--exploratory-copro-watch" ||
         t == "--exploratory-copro-dump-start") { ++i; continue; }
     if (t == "--exploratory-copro-seq") { i += 2; continue; }
-    if (t == "--exploratory-input-timing" || t == "--exploratory-hdmi-signal" || t == "--exploratory-input-picture") { ++i; continue; }
+    if (t == "--exploratory-input-timing" || t == "--exploratory-hdmi-signal" || t == "--exploratory-hdmi2-signal" || t == "--exploratory-input-picture") { ++i; continue; }
     if (t == "--exploratory-pll-tuner" || t == "--exploratory-dtv-demod") continue;
     // EXPLORATORY DTV input added to an older state: the transport input starts at its first packet (no saved position to restore).
     if (t == "--candidate-tsp-packets" && options_.exploratoryDtvDemod) continue;

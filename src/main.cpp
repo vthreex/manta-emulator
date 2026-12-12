@@ -158,6 +158,10 @@ static int appMain(const std::vector<std::string> &args) {
         if (k != 3 && k != 7) throw std::runtime_error("--exploratory-input-timing needs 3 or 7 fields");
         o.exploratoryInputTiming = t;
       }
+      else if (a == "--exploratory-hdmi2-signal") {   // the same modes, on the HDMI2 connector (docs/hdmi-input-model.md "HDMI2")
+        o.exploratoryHdmi2Signal = value(i);
+        if (!manta::hdmiModeTiming(o.exploratoryHdmi2Signal)) throw std::runtime_error("--exploratory-hdmi2-signal: unknown mode " + o.exploratoryHdmi2Signal + " (" + manta::hdmiModeList() + ")");
+      }
       else if (a == "--exploratory-input-picture") o.exploratoryInputPicture = value(i);
       else if (a == "--exploratory-hdmi-signal") {   // MODE like 1920x1080@60, 1920x1080i@60, 1280x720@50 (see manta::hdmiModeTiming)
         o.exploratoryHdmiSignal = value(i);
