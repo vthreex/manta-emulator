@@ -831,7 +831,39 @@ public:
   // the station's PAL signal also feeds the original AVD program (same model as --exploratory-atv-signal, switched by the tuner)
   GpioI2c& gpioBus() { return gpio_; }
   void pllTuner(bool on) { gpio_.tuner.on = on; if (on && !exploratoryAtvSignal_) { atvHTotal_ = 1135; atvFieldLines_[0] = 312; atvFieldLines_[1] = 313; atvFieldSteps_ = 20000; } }
-  bool atvSignalNow() const { return exploratoryAtvSignal_ || atvLockedStation() >= 0; }
+  bool atvSignalNow() const { return exploratoryAtvSignal_ || atvLockedStation() >= 0 || lineSignalNow(); }
+  // EXPLORATORY line inputs (docs/line-input-model.md): which CVBS / Y-C connector the firmware has routed to the video decoder right now, read
+  // only from what the ORIGINAL firmware wrote (no signal needed): SC bank 1 reg 0x02 bits 2:0 = 4 (decoder path; HDMI 7, YPbPr/VGA 0) and the
+  // ADC/VD input mux 1F204A00 / 1F204A08 / 1F204A0C as written on each source switch (host write-log diffs, docs/line-input-model.md):
+  // AV1 08/904/2, AV2 08/902/2, S-Video 18/B31/3, SCART 28/900/3. DTV also uses path 4 but rewrites only 1F204A0C (= 0). ATV writes the
+  // same triple as AV1; it differs in the AFEC byte 1F206A40 (ATV 0xBC, every line input 0xB0): bits 3:2 set = tuner path. Meanings are
+  // inferred from those diffs. Unknown combinations -> None.
+  enum class LineInput : uint8_t { None = 0, Av1, Av2, SVideo, Scart };
+  static constexpr size_t kLineInputs = 5;
+  static const char* lineInputName(LineInput l) { static const char* n[kLineInputs] = {"none", "av1", "av2", "svideo", "scart"}; return n[size_t(l)]; }
+  LineInput selectedLineInput() const {
+    const auto r02 = scByte(1, 0x08); if ((r02.known & 7) != 7 || (r02.value & 7) != 4) return LineInput::None;
+    auto w = [&](uint32_t at) -> int { const RiuByte* b = bytes_.findPtr(at); return b && b->known == 0xff ? int(b->value) : -1; };
+    const int m0 = w(0x1f204a00), m8 = w(0x1f204a08), m9 = w(0x1f204a09), mc = w(0x1f204a0c), afec = w(0x1f206a40);
+    if (m0 == 0x28 && (m8 < 0 || m9 < 0 || (m8 | ((m9 & 0x0f) << 8)) == 0x900) && (mc < 0 || mc == 3)) return LineInput::Scart;   // 0x28 is written only for
+    // SCART; the boot save state (which starts on SCART) carries 1F204A08/0C without provenance, so unknown is accepted there
+    if (m0 < 0 || m8 < 0 || m9 < 0 || mc < 0) return LineInput::None;
+    const int pin = m8 | ((m9 & 0x0f) << 8);
+    if (m0 == 0x08 && pin == 0x904 && mc == 2) return (afec >= 0 && (afec & 0x0c) == 0) ? LineInput::Av1 : LineInput::None;   // with AFEC 0xBC = ATV
+    if (m0 == 0x08 && pin == 0x902 && mc == 2) return LineInput::Av2;
+    if (m0 == 0x18 && pin == 0xb31 && mc == 3) return LineInput::SVideo;
+    return LineInput::None;
+  }
+  struct LineSignal { bool plugged = false; std::string picture; };
+  std::array<LineSignal, kLineInputs> lineSignals{};
+  bool anyLinePlugged = false;   // keeps the hot read paths free of the mux lookups when nothing is plugged
+  LineInput lineSignalInput() const { if (!anyLinePlugged) return LineInput::None; const auto l = selectedLineInput(); return lineSignals[size_t(l)].plugged ? l : LineInput::None; }
+  bool lineSignalNow() const { return lineSignalInput() != LineInput::None; }
+  void setLineSignal(LineInput l, bool plugged, std::string picture) {
+    lineSignals[size_t(l)] = {plugged, plugged ? std::move(picture) : std::string()};
+    anyLinePlugged = false; for (size_t i = 1; i < kLineInputs; ++i) anyLinePlugged |= lineSignals[i].plugged;
+    if (anyLinePlugged && !exploratoryAtvSignal_) { atvHTotal_ = 1135; atvFieldLines_[0] = 312; atvFieldLines_[1] = 313; atvFieldSteps_ = 20000; }   // the same PAL field model as an ATV station
+  }
   // EXPLORATORY ATV stations (docs/atv-tuner-model.md): RF picture-carrier frequencies the user places on the "antenna". The tuned RF is
   // derived from the firmware's own PLL frame (divider x 62.5 kHz - 38.9 MHz IF; checked against the ATV Manual Tuning frequency display).
   struct AtvStation { double mhz = 0; std::string picture; double level = 1.0; std::string name, text; uint16_t networkId=0; std::vector<uint8_t> teletextPackets; };

@@ -826,8 +826,12 @@ uint32_t Riu::knownBits(uint32_t a, unsigned n) const {
   if(a<=0x1f206b99 && uint64_t(a)+n>0x1f206b99){
     auto bit=0x40u<<(8*(0x1f206b99-a));v&=~bit;
     // EXPLORATORY: a present PAL signal (--exploratory-atv-signal) defines the HSYNC-absent field too (value 0 below)
-    if((exploratoryAvdNoHsync_ && analogDisconnected_) || exploratoryAtvSignal_ || atvLockedStation()>=0)v|=bit;
-    if(atvLockedStation()>=0)v|=0xffu<<(8*(0x1f206b99-a));
+    const bool line=lineSignalNow();
+    if((exploratoryAvdNoHsync_ && analogDisconnected_) || exploratoryAtvSignal_ || atvLockedStation()>=0 || line)v|=bit;
+    if(atvLockedStation()>=0 || line)v|=0xffu<<(8*(0x1f206b99-a));
+  }
+  if(anyLinePlugged && a<0x1f206bb9 && uint64_t(a)+n>0x1f206a01 && lineSignalNow()){   // EXPLORATORY line input: the AFEC/VD status block (no VIF: no tuner in the path)
+    for(uint32_t at:{0x1f206a01u,0x1f206a04u,0x1f206b89u,0x1f206b8cu,0x1f206b8du,0x1f206b90u,0x1f206b94u,0x1f206b98u,0x1f206bb8u})if(a<=at && uint64_t(a)+n>at)v|=0xffu<<(8*(at-a));
   }
   if(!atvStations.empty() && atvLockedStation()>=0){ for(uint32_t at:{0x1f206b98u,0x1f206b8du,0x1f206b90u,0x1f206a04u,0x1f206b89u,0x1f206b8cu,0x1f206b94u,0x1f206bb8u})if(a<=at && uint64_t(a)+n>at)v|=0xffu<<(8*(at-a)); if(a<=0x1f206a01 && uint64_t(a)+n>0x1f206a01)v|=0xffu<<(8*(0x1f206a01-a)); if(a<=0x1f224471 && uint64_t(a)+n>0x1f224471)v|=0xffu<<(8*(0x1f224471-a)); if(a<=0x1f224470 && uint64_t(a)+n>0x1f224470)v|=0xffu<<(8*(0x1f224470-a));
   }
@@ -925,19 +929,23 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   // EXPLORATORY ATV station (docs/atv-tuner-model.md): while the firmware's PLL frame tunes within 0.5 MHz of a user station the analog chain
   // reports a PAL signal: AFEC status bit14 HSYNC present, published HTotal 1135 (PAL line in 4xfsc clocks, the firmware's own table 80627940),
   // VIF carrier-recovery lock bit0 = 1, AFEC noise magnitude growing with the tuning offset (scale ASSUMED). Off-station nothing changes.
-  if(!atvStations.empty()){ double off=0; const int st=atvLockedStation(&off);
-    if(st>=0){
+  // EXPLORATORY line input (docs/line-input-model.md): a CVBS / Y-C source plugged into the connector the firmware selected answers the same
+  // AFEC/VD status block as a perfectly tuned station (offset 0, level 1); the VIF bytes are left alone (no tuner in the path).
+  const bool lineHere=anyLinePlugged && a<0x1f206bb9 && uint64_t(a)+n>0x1f206a01 && lineSignalNow();
+  if(!atvStations.empty() || lineHere){ double off=0; int st=(lineHere || atvStations.empty())?-1:atvLockedStation(&off);
+    const bool line=lineHere;   // the firmware has a line connector selected: its signal, not the antenna's
+    if(st>=0 || line){
       auto setb=[&](uint32_t at,uint32_t mask,uint32_t val){ if(a<=at && uint64_t(a)+n>at){auto sh=8*(at-a);v=(v&~(mask<<sh))|(val<<sh);} };
       static const unsigned atvMask=std::getenv("MANTA_ATV_MASK")?unsigned(std::strtoul(std::getenv("MANTA_ATV_MASK"),nullptr,0)):31u;
       if(atvMask&1)setb(0x1f206a01,0xf8,0x78);   // AFEC 0x3501: bit3 = HSYNC detect (80503028 returns it after writing 0x3504=0x21); high nibble: the original search (80502C1C..80502C38) writes 0x3504=0, waits 20 ms and needs (0x3501 & 0xF0) >= 0x60 (level; 0x70 ASSUMED)
       if(atvMask&2){   // the block the ORIGINAL AVD program publishes (11C5..11DC) for the PAL model, from tools/avd_signal_probe: 625 lines, HTotal 1135, status 7004
         setb(0x1f206b89,0xff,0x71); setb(0x1f206b8c,0xff,0x02); static const unsigned e94=std::getenv("MANTA_B94")?unsigned(std::strtoul(std::getenv("MANTA_B94"),nullptr,0)):0x00u, e98=std::getenv("MANTA_B98")?unsigned(std::strtoul(std::getenv("MANTA_B98"),nullptr,0)):0xf005u;   // PAL B/G as MApi_AVD_GetStandard (805021BC) decodes it: 0xC001 present, bit1 0, bit12 50 Hz, FSC field 0
         setb(0x1f206b94,0xff,e94); setb(0x1f206b98,0xff,e98&0xff); setb(0x1f206b99,0xff,e98>>8); setb(0x1f206bb8,0xff,0x00);}   // VD status: RDY 15, HSYNC 14, interlaced 13, 50 Hz 12, colour lock 10, PAL switch 9 (MStar drvAVD bit names; ASSUMED)
-      if(atvMask&4){setb(0x1f206b8d,0xff,1135&0xff); setb(0x1f206b90,0xff,1135>>8);} if(atvMask&8)setb(0x1f224471,0x01,0x01);
-      { static const double foeSign=std::getenv("MANTA_FOE_SIGN")?std::atof(std::getenv("MANTA_FOE_SIGN")):1.0;   // VIF CR_FOE 0x1F224470: signed carrier offset, 12.5 kHz per LSB (ASSUMED)
+      if(atvMask&4){setb(0x1f206b8d,0xff,1135&0xff); setb(0x1f206b90,0xff,1135>>8);} if(atvMask&8 && !line)setb(0x1f224471,0x01,0x01);
+      if(!line){ static const double foeSign=std::getenv("MANTA_FOE_SIGN")?std::atof(std::getenv("MANTA_FOE_SIGN")):1.0;   // VIF CR_FOE 0x1F224470: signed carrier offset, 12.5 kHz per LSB (ASSUMED)
         const int foe=std::clamp(int(std::lround(-off*foeSign*1000.0/12.5)),-127,127); static const int foeConst=std::getenv("MANTA_FOE_CONST")?int(std::strtol(std::getenv("MANTA_FOE_CONST"),nullptr,0)):-1;
         setb(0x1f224470,0xff,foeConst>=0?uint32_t(foeConst):uint32_t(uint8_t(int8_t(foe)))); }
-      const double lv=atvStations[size_t(st)].level; if(atvMask&16)setb(0x1f206a04,0xff,uint32_t(std::min(255.0,std::fabs(off)*160.0+(1.0-std::min(1.0,lv))*200.0)));
+      const double lv=line?1.0:atvStations[size_t(st)].level; if(atvMask&16)setb(0x1f206a04,0xff,uint32_t(std::min(255.0,std::fabs(off)*160.0+(1.0-std::min(1.0,lv))*200.0)));
     } }
   if(g_readHist.on && std::getenv("MANTA_LOCK_TRACE") && a<=0x1f224471 && uint64_t(a)+n>0x1f224471) std::fprintf(stderr,"L %d %.3f %02x\n",atvLockedStation(),atvTunedMHz(),unsigned((v>>(8*(0x1f224471-a)))&0xff));
   if(g_readHist.on)for(uint32_t at:{0x1f224471u,0x1f224470u})if(a<=at && uint64_t(a)+n>at) ++g_readHist.m[0x0d000000u|((at&0xff)<<12)|(unsigned(n)<<8)|((v>>(8*(at-a)))&0xff)|(atvLockedStation()>=0?0x00100000u:0u)];
