@@ -121,6 +121,7 @@ struct Options {
   bool exploratoryVdXramPoweronZero=false; // explicitly unverified initial SRAM contents, not a response/lock override
   uint64_t exploratoryDvbtTimerDivider=0;
   uint64_t exploratoryTspPacketCycles=0; // explicit input cadence; zero retains the unpaced diagnostic pin source
+  std::string exploratoryYpbprSignal, exploratoryVgaSignal;   // EXPLORATORY: run-time ypbpr-signal= / vga-signal= modes, for the summary
   std::string exploratoryHdmiSignal;   // EXPLORATORY: the --exploratory-hdmi-signal mode text, for the summary
   std::string exploratoryInputPicture;   // EXPLORATORY: BMP shown as the video of the generated input signal (empty = built-in picture)
   bool nativeColdBoot=false;   // native build only: with --native-cpu and no --load-state, start at the reset vector (recompiled boot ROM, native/tools/gen_boot.py)

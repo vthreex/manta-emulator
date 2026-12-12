@@ -30,12 +30,12 @@ stay silent until `Msd309Machine::hdmiAudibleSource()` is filled in). Code: `src
 * One sound per source, not per ATV station.
 * PCM is released on the virtual 312 MHz clock (like the DTV models), so it follows emulated time, not the wall clock.
 
-The AV/S-Video/SCART line-signal work (PR #9) adds `Riu::selectedLineInput()` with the same `1F204A00/08` values (plus `1F204A0C`);
-once both are merged `soundSource()` can call it for the CVBS inputs.
+For the CVBS/Y-C inputs `soundSource()` uses the line-input model's `Riu::selectedLineInput()` (same `1F204A00/08` values plus `1F204A0C`),
+so the picture and the sound always agree on the connector. With `line-signal=CONNECTOR` plugged the firmware drops NO SIGNAL and unmutes,
+and the source sound for that connector plays.
 
 ## Limits today
-* The line inputs show NO SIGNAL until a line-signal model answers the AFEC/VD (AV/S-Video/SCART) or the ADC mode detector (YPbPr/VGA);
-  the firmware then keeps its speaker muted and so does this model. Their sound becomes audible as soon as those signal models make the
-  firmware unmute (`selected_source` in the summary already names the right input).
+* YPbPr and VGA show NO SIGNAL until an ADC signal model answers their mode detector; the firmware keeps its speaker muted meanwhile and
+  so does this model (`selected_source` in the summary already names the right input).
 * With the live state's stored ATV channel (864.25 MHz) the firmware unmutes the sound but keeps the main window blue; the picture side is
   the ATV tuner model's work (docs/atv-tuner-model.md).
