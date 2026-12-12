@@ -42,7 +42,9 @@ Copy-Item -Recurse configs/diagnostics "$stage/outputs/manta-emulator/configs/"
 if ($WithFirmware) {
     New-Item -ItemType Directory -Force "$stage/firmware" | Out-Null
     Copy-Item firmware/*.bin, firmware/README.md "$stage/firmware/"
-    Copy-Item site/live/state.snap "$stage/work/checkpoints/live-no-signal.snap"
+    # the live page's NO SIGNAL state, under the name the app loads by default (emulator_session.default_snapshot); checked on
+    # 2026-12-12 with the app's own LCD4214 arguments on the native engine: loads and shows the firmware's NO SIGNAL OSD
+    Copy-Item site/live/state.snap "$stage/work/checkpoints/no-signal-ready-v2.snap"
 }
 Copy-Item README.md, LICENSE, VERSION "$stage/"
 Copy-Item third_party/UNICORN-COPYING, third_party/UNICORN-COPYING.LGPL2, third_party/WINPTHREADS-COPYING "$stage/licenses/"

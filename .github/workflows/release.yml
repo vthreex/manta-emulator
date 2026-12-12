@@ -86,7 +86,7 @@ jobs:
             if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup$pass.log"; throw "setup pass $pass exit $($p.ExitCode)" }
           }
           $need = @('MantaControl.exe', '_internal\VERSION', 'bin\manta.exe', 'bin\sunplus_run.exe', 'configs', 'licenses', 'source', 'work\pm-ir-fifo-replay-policy.tsv', 'outputs\manta-emulator\configs\diagnostics')
-          if ($env:BUNDLE_FIRMWARE -eq 'true') { $need += 'bin\manta_native_full.exe', 'firmware\manta-lcd4214-original.bin', 'work\checkpoints\live-no-signal.snap' }
+          if ($env:BUNDLE_FIRMWARE -eq 'true') { $need += 'bin\manta_native_full.exe', 'firmware\manta-lcd4214-original.bin', 'work\checkpoints\no-signal-ready-v2.snap' }
           foreach ($f in $need) {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
