@@ -1,0 +1,52 @@
+# Builds the one-file Windows installer MantaEmulator-Setup-v<VERSION>.exe (Inno Setup 6) from an already built tree.
+# Needs: build/manta.exe etc. (tools/bootstrap.ps1), Python with PySide6 + PyInstaller, Inno Setup 6 (installed via choco if missing).
+#   ./tools/windows/build_installer.ps1 [-Version 1.2.1] [-OutDir dist]
+param(
+    [string]$Version = '',
+    [string]$OutDir = 'dist'
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path "$PSScriptRoot/../..").Path
+Set-Location $root
+if (-not $Version) { $Version = (Get-Content VERSION -Raw).Trim() }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "bad version '$Version'" }
+
+# 1. the Qt app (PyInstaller one-folder)
+python frontend/build_release.py --dist build/pyi-dist --work build/pyi-build
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+
+# 2. stage: app + emulator binaries + configs + licenses/source (GPL: the patched engine source ships with the binary)
+$stage = Join-Path $root 'build/installer-stage'
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force "$stage/bin", "$stage/licenses", "$stage/source" | Out-Null
+Copy-Item -Recurse build/pyi-dist/MantaControl/* $stage
+$exes = 0
+foreach ($exe in @('manta_native_full.exe', 'manta.exe', 'sunplus_run.exe')) { if (Test-Path "build/$exe") { Copy-Item "build/$exe" "$stage/bin/"; $exes++ } }
+if ($exes -eq 0) { throw 'no emulator executables in build/ (run tools/bootstrap.ps1 first)' }
+Copy-Item build/.deps/engine/lib/*.dll "$stage/bin/"
+Copy-Item -Recurse configs "$stage/"
+Copy-Item README.md, LICENSE, VERSION "$stage/"
+Copy-Item third_party/UNICORN-COPYING, third_party/UNICORN-COPYING.LGPL2, third_party/WINPTHREADS-COPYING "$stage/licenses/"
+Copy-Item -Recurse third_party/gcc-runtime-licenses "$stage/licenses/"
+Copy-Item third_party/libmpeg2/COPYING "$stage/licenses/LIBMPEG2-COPYING"
+Copy-Item third_party/unicorn-2.1.4-manta-source.zip, third_party/source-manifest.json "$stage/source/"
+
+# 3. Inno Setup
+$iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+if (-not $iscc) {
+    foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+        if (Test-Path $p) { $iscc = $p; break }
+    }
+}
+if (-not $iscc) {
+    choco install innosetup -y --no-progress | Out-Host
+    $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+}
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+$out = (Resolve-Path $OutDir).Path
+& $iscc "/DAppVersion=$Version" "/DStageDir=$stage" "/DOutDir=$out" tools/windows/manta-emulator.iss
+if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+$setup = Join-Path $out "MantaEmulator-Setup-v$Version.exe"
+if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
+Write-Host "built $setup"
+$setup

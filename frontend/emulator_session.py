@@ -26,6 +26,8 @@ def find_repo_root():
     for p in [here.parent] + list(here.parents):
         if (p / 'work' / 'firmware-original.bin').exists():
             return p
+    if FROZEN and (here.parent / 'bin').is_dir():   # installed by MantaEmulator-Setup: <app>/MantaControl.exe + <app>/bin/*.exe
+        return here.parent
     return here.parents[3] if len(here.parents) > 3 else here.parent
 
 
@@ -130,6 +132,8 @@ def emulator_candidates():
         'work/build-irq/manta.exe',
         'work/build/manta.exe',
         'outputs/manta-emulator/bin/manta.exe',
+        'bin/manta_native_full.exe',   # installed layout (MantaEmulator-Setup) and the release zip
+        'bin/manta.exe',
     ):
         p = REPO / rel
         if p.is_file():
@@ -286,7 +290,7 @@ def apply_flag_overrides(args, disabled_flags, custom_flags):
 
 
 def sunplus_runner():
-    for rel in ('work/build-sunplus/sunplus_run_v4.exe', 'work/build-sunplus/sunplus_run_v3.exe', 'work/build-sunplus/sunplus_run_v2.exe', 'work/build-sunplus/sunplus_run.exe', 'work/build-mvop/sunplus_run.exe', 'work/build-irq/sunplus_run.exe'):
+    for rel in ('work/build-sunplus/sunplus_run_v4.exe', 'work/build-sunplus/sunplus_run_v3.exe', 'work/build-sunplus/sunplus_run_v2.exe', 'work/build-sunplus/sunplus_run.exe', 'work/build-mvop/sunplus_run.exe', 'work/build-irq/sunplus_run.exe', 'bin/sunplus_run.exe'):
         p = REPO / rel
         if p.is_file():
             return str(p)

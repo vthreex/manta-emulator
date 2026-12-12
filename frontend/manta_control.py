@@ -1422,6 +1422,8 @@ class MainWindow(QMainWindow):
         a = QAction('About', self)
         a.triggered.connect(self.about)
         hm.addAction(a)
+        import updater   # Help > Check for updates; quiet start-up check in the installed build
+        updater.install(self, hm)
 
     # ------------------------------------------------------------------ settings <-> UI
     def _auto_pick_emulator(self):
