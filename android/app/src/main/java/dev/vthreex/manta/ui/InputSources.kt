@@ -70,6 +70,10 @@ object InputWiring {
         Source.HDMI1 to SignalWire(HDMI_MODES, picture = true,
             plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "hdmi-signal=$mode") },
             unplug = listOf("hdmi-signal=off")),
+        // HDMI port 2 (branch claude/project-thread-cjhavp): port-prefixed signal and its own picture.
+        Source.HDMI2 to SignalWire(HDMI_MODES, picture = true,
+            plug = { mode, pic -> listOf("input-picture=2:" + (pic ?: ""), "hdmi-signal=2:$mode") },
+            unplug = listOf("hdmi-signal=2:off")),
         // PR #8: analog ADC path. Same mode list as HDMI. Each cable only shows while its own connector is selected.
         Source.YPBPR to SignalWire(HDMI_MODES, picture = true,
             plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "ypbpr-signal=$mode") },
