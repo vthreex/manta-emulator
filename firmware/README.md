@@ -20,7 +20,7 @@ Other firmware images (other boards' dumps) are not included: supply your own an
 
 ## Where these images ship
 Besides this folder, the images in it are distributed inside: the Windows installer `MantaEmulator-Setup-v<version>.exe`
-(`<install folder>\firmware\`, with the preset image as the default LCD4214 image `<install folder>\work\firmware-original.bin`, and
+(`<install folder>\firmware\`, the preset image being the app's default LCD4214 image, and
 `manta_native_full.exe`, which is this firmware statically recompiled), the Android APK (recompiled firmware + live save state) and the
 GitHub Pages live build (`site/live/`). The same rights notice applies to all of them; on a takedown request they are removed from releases too.
 

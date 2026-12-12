@@ -2,8 +2,8 @@ name: Release
 # Releases happen on their own: bump the version in VERSION (e.g. 1.2.0) and merge to master, and this builds the Windows emulator, runs the
 # tests and publishes release v<VERSION>. Pushing a tag like v1.2.0, or running it by hand with a tag name, still works too.
 # Windows ships as ONE file, MantaEmulator-Setup-v<VERSION>.exe (Inno Setup, per-user, no admin): the Qt Control Centre, emulator
-# binaries and (BUNDLE_FIRMWARE) the firmware images from firmware/, the live save state and the native engine (recompiled
-# firmware). Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py).
+# binaries and (BUNDLE_FIRMWARE) the firmware images from firmware/ (the LCD4214 preset image is the app's default) and the native
+# engine (recompiled firmware). Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py).
 # Pull requests that touch the installer build it and the APK as workflow artifacts without publishing anything.
 # The Android APK is attached too (built in parallel, uploaded once the Windows job has created the release). Like the Android app
 # workflow artifact and the GitHub Pages live build, the APK carries the recompiled firmware and the live save state.
@@ -26,7 +26,7 @@ on:
 permissions:
   contents: write
 env:
-  # 'true' ships the stock firmware, the live save state and the native engine (recompiled firmware) inside the Windows installer,
+  # 'true' ships the firmware images (incl. the LCD4214 preset) and the native engine (recompiled firmware) inside the Windows installer,
   # as the Android APK and the GitHub Pages live build already do. 'false': no firmware in any form in the installer.
   BUNDLE_FIRMWARE: 'true'
 jobs:
@@ -76,7 +76,7 @@ jobs:
             if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup$pass.log"; throw "setup pass $pass exit $($p.ExitCode)" }
           }
           $need = @('MantaControl.exe', '_internal\VERSION', 'bin\manta.exe', 'bin\sunplus_run.exe', 'configs', 'licenses', 'source', 'work\pm-ir-fifo-replay-policy.tsv', 'outputs\manta-emulator\configs\diagnostics')
-          if ($env:BUNDLE_FIRMWARE -eq 'true') { $need += 'bin\manta_native_full.exe', 'firmware\manta-lcd4214-original.bin', 'work\checkpoints\no-signal-ready-v2.snap' }
+          if ($env:BUNDLE_FIRMWARE -eq 'true') { $need += 'bin\manta_native_full.exe', 'firmware\manta-lcd4214-original.bin', 'firmware\manta-lcd4214-preset.bin' }
           foreach ($f in $need) {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }

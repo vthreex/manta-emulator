@@ -1,7 +1,7 @@
 # Builds the one-file Windows installer MantaEmulator-Setup-v<VERSION>.exe (Inno Setup 6) from an already built tree.
 # Needs: build/manta.exe etc. (tools/bootstrap.ps1), Python with PySide6 + PyInstaller, Inno Setup 6 (installed via choco if missing).
 #   ./tools/windows/build_installer.ps1 [-Version 1.2.1] [-OutDir dist] [-WithFirmware]
-# -WithFirmware also ships the stock firmware images (<app>/firmware/), the live save state (<app>/work/checkpoints/) and
+# -WithFirmware also ships the firmware images incl. the LCD4214 preset (<app>/firmware/) and
 # manta_native_full.exe (the fast engine: the stock firmware recompiled into the exe, so it is firmware too). Build it first with
 #   python android/tools/prepare_gen.py; ./tools/bootstrap.ps1 -Targets manta,manta_native_full,sunplus_run,core_tests
 # Without it the installer carries no firmware in any form, and manta_native_full.exe is left out even if it was built.
@@ -42,9 +42,8 @@ Copy-Item -Recurse configs/diagnostics "$stage/outputs/manta-emulator/configs/"
 if ($WithFirmware) {
     New-Item -ItemType Directory -Force "$stage/firmware" | Out-Null
     Copy-Item firmware/*.bin, firmware/README.md "$stage/firmware/"
-    # the live page's NO SIGNAL state, under the name the app loads by default (emulator_session.default_snapshot); checked on
-    # 2026-12-12 with the app's own LCD4214 arguments on the native engine: loads and shows the firmware's NO SIGNAL OSD
-    Copy-Item site/live/state.snap "$stage/work/checkpoints/no-signal-ready-v2.snap"
+    # No save state: the default LCD4214 image is the preset (firmware/manta-lcd4214-preset.bin, docs/firmware-preset.md), and save
+    # states of the original image are refused with it, so the installed app cold-boots it (ATV programme 1 with picture ~1.2 G instructions).
 }
 Copy-Item README.md, LICENSE, VERSION "$stage/"
 Copy-Item third_party/UNICORN-COPYING, third_party/UNICORN-COPYING.LGPL2, third_party/WINPTHREADS-COPYING "$stage/licenses/"
