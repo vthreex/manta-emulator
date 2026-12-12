@@ -1,0 +1,11 @@
+1 key atv-stations=864.25
+2 key source-sound=atv=/tmp/r/t440.mp3
+120 key SOURCE
+150 key UP
+165 key UP
+180 key UP
+195 key UP
+215 key OK
+650 key MUTE
+750 key MUTE
+900 end

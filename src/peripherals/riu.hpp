@@ -806,6 +806,7 @@ public:
   void prepareMaskedRead(uint32_t a, uint32_t consumed) { hasFastConsumed_ = true; fastConsumedAddr_ = a; fastConsumedMask_ = consumed; }
   void prepareOpaqueRead(uint32_t a) { opaqueRead_=a; }
   uint32_t knownBits(uint32_t a, unsigned size) const;
+  uint32_t storedValue(uint32_t a, unsigned size) const { return get(a, size); }   // the guest's last write (observation only; pair with knownBits)
   std::optional<bool> gopMiu1(unsigned bank)const{
     if(bank!=1 && bank!=4)return {};
     unsigned mask=bank==1?0x20:0x40;
