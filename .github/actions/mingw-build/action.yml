@@ -1,0 +1,45 @@
+name: Build the emulator with MinGW
+description: >-
+  Shared by ci.yml and release.yml. MinGW gcc from MSYS2, then tools/bootstrap.ps1 (pip tools, patched Unicorn, CMake + Ninja, ctest).
+  Speed-ups: build/.deps (pip-installed CMake/Ninja + the built Unicorn engine) is cached, and ccache sits in front of gcc/g++.
+inputs:
+  targets:
+    description: bootstrap.ps1 -Targets
+    default: manta,sunplus_run,core_tests
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: msys2/setup-msys2@v2
+      id: msys2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-gcc
+    - name: Put MinGW gcc/g++ on PATH
+      shell: pwsh
+      run: |
+        "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+    - name: Cache build/.deps (CMake, Ninja, built Unicorn engine)
+      uses: actions/cache@v4
+      with:
+        path: |
+          build/.deps
+          !build/.deps/engine-source
+          !build/.deps/engine-build
+        key: deps-${{ runner.os }}-${{ hashFiles('third_party/source-manifest.json', 'third_party/unicorn-2.1.4-manta-source.zip', 'tools/build_unicorn.ps1', 'tools/bootstrap.ps1') }}-gcc
+    - uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: windows-mingw
+        max-size: 500M
+    - name: Build and run the native tests
+      shell: pwsh
+      env:
+        CCACHE_BASEDIR: ${{ github.workspace }}
+        CCACHE_NOHASHDIR: 'true'
+      run: |
+        g++ --version
+        ./tools/bootstrap.ps1 -Targets ${{ inputs.targets }}
+        ccache --show-stats; exit 0

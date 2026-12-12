@@ -22,7 +22,7 @@ try {
  & $cmakePath -S $sourceRoot -B $engineBuild -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaPath" "-DCMAKE_C_COMPILER=$compilerC" "-DCMAKE_CXX_COMPILER=$compilerCxx" -DUNICORN_ARCH=mips -DUNICORN_BUILD_TESTS=OFF -DUNICORN_BUILD_SAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
  if ($LASTEXITCODE -ne 0) { throw 'Engine configuration failed' }
  # The shared target avoids an upstream Windows static-archive symlink step.
- & $cmakePath --build $engineBuild --target unicorn --parallel 4
+ & $cmakePath --build $engineBuild --target unicorn --parallel
  if ($LASTEXITCODE -ne 0) { throw 'Engine compilation failed' }
 } finally { $env:PKG_CONFIG = $previousPkgConfig }
 New-Item -ItemType Directory -Force (Join-Path $enginePrefix 'lib') | Out-Null
