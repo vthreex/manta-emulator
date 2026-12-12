@@ -40,14 +40,24 @@ NATIVE_CODE_END = 0x161258
 LCD4214_SHA256 = 'd60645b549a456d4193e7b8bf16fc892118cba9489dcabf74848336f6f1030e9'
 
 
-def default_firmware():
-    """The Manta LCD4214 image: work/firmware-original.bin (developer checkout), else firmware/manta-lcd4214-original.bin
-    next to the app or in the repository (installed build / release package)."""
+def original_firmware():
+    """The verified original LCD4214 dump (reference for the stock SHA-256 and the recompiled code region)."""
     for p in (REPO / 'work' / 'firmware-original.bin', REPO / 'firmware' / 'manta-lcd4214-original.bin',
               PKG / 'firmware' / 'manta-lcd4214-original.bin'):
         if p.is_file():
             return str(p)
-    return str(REPO / 'work' / 'firmware-original.bin')
+    return ''
+
+
+def default_firmware():
+    """The image the Manta LCD4214 board boots by default: work/firmware-original.bin (developer checkout), else the preset image
+    (stock code + firmware-written channel database, firmware/manta-lcd4214-preset.bin) next to the app or in the repository,
+    else the original dump."""
+    for p in (REPO / 'work' / 'firmware-original.bin', REPO / 'firmware' / 'manta-lcd4214-preset.bin',
+              PKG / 'firmware' / 'manta-lcd4214-preset.bin'):
+        if p.is_file():
+            return str(p)
+    return original_firmware() or str(REPO / 'work' / 'firmware-original.bin')
 
 
 def sha256_file(path):
@@ -74,16 +84,16 @@ def sha256_prefix(path, length):
 def original_sha():
     global ORIGINAL_SHA256
     if ORIGINAL_SHA256 is None:
-        p = Path(default_firmware())
-        ORIGINAL_SHA256 = sha256_file(p) if p.exists() else LCD4214_SHA256
+        p = original_firmware()
+        ORIGINAL_SHA256 = sha256_file(p) if p else LCD4214_SHA256
     return ORIGINAL_SHA256
 
 
 def original_code_sha():
     global ORIGINAL_CODE_SHA256
     if ORIGINAL_CODE_SHA256 is None:
-        p = Path(default_firmware())
-        ORIGINAL_CODE_SHA256 = sha256_prefix(p, NATIVE_CODE_END) if p.exists() else ''
+        p = original_firmware()
+        ORIGINAL_CODE_SHA256 = sha256_prefix(p, NATIVE_CODE_END) if p else ''
     return ORIGINAL_CODE_SHA256
 
 
@@ -424,6 +434,31 @@ def sunplus_unpack_kernel(flash_path, board='sunplus_manta'):
     return ''
 
 
+# Opaque-read policies the profile names relative to the working directory (REPO), and the copies shipped in configs/ for a copy
+# (installed app, fresh checkout) that does not have them there. Without the file the emulator stops at the first matching read
+# ("unmodeled MMIO read"), e.g. on the AFEC reads of a source switch.
+POLICY_FALLBACKS = {
+    'outputs/manta-emulator/configs/diagnostics/opaque-afec-indirect-port.tsv': ('configs/diagnostics/opaque-afec-indirect-port.tsv',),
+    'work/pm-ir-fifo-replay-policy.tsv': ('site/live/files/pm-ir-fifo-replay-policy.tsv', 'configs/diagnostics/pm-ir-fifo-replay-policy.tsv'),
+}
+
+
+def resolve_policy_paths(args):
+    out = list(args)
+    for i, a in enumerate(out[:-1]):
+        if a != '--opaque-read-policy' or (REPO / out[i + 1]).is_file():
+            continue
+        for rel in POLICY_FALLBACKS.get(out[i + 1], ()):
+            for base in (PKG, REPO):
+                if (base / rel).is_file():
+                    out[i + 1] = (base / rel).as_posix()
+                    break
+            else:
+                continue
+            break
+    return out
+
+
 def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True):
     """Returns (program, args). Supports MStar MSD309 (Manta/Blaupunkt) and Sunplus SPHE8600 (LED4202/Shivaki)."""
     if st.board in ('sunplus_manta', 'sunplus_shivaki'):
@@ -500,6 +535,11 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
             args += ['--exploratory-mmio-bits', h]
     fw = st.firmware or default_firmware()
     args = ['--firmware', fw] + args
+    if st.board == 'manta' and '--ir-keymap' not in args and (PKG / 'configs' / 'input' / 'ir-keymap.tsv').is_file():
+        # The emulator only finds its default key map relative to its working directory (configs/input/ir-keymap.tsv), which the
+        # installed app does not have: without it every function that is not built in (SOURCE_AV1, SOURCE_HDMI1 ...) is undeliverable.
+        args += ['--ir-keymap', (PKG / 'configs' / 'input' / 'ir-keymap.tsv').as_posix()]
+    args = resolve_policy_paths(args)
     try:
         if sha256_file(fw) != original_sha() and not settings_image_of_original(fw):
             args.append('--unverified-firmware')
