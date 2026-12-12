@@ -715,15 +715,12 @@ public:
   // The cable on the connector the firmware currently selects (an empty, unplugged timing if it selects neither).
   const InputTiming& hdmiTiming() const { static const InputTiming none; const int p = hdmiSelectedPort(); return p == 2 ? hdmi2Timing : p >= 0 ? inputTiming : none; }
   bool hdmiCablePlugged() const { return inputTiming.on || hdmi2Timing.on; }
-  // EXPLORATORY HDMI sound gate (host-side sound only; the audio DSP is not emulated): true while the firmware routes HDMI connector `port` (1/2)
-  // to the scaler (bank 1 reg 0x02 & 7 = 7 and 0x1F221384 as above), that connector has a cable, and the audio input select 0x1F2258D0 = 0xAD
-  // (written by 804FAE34 on HDMI1 and HDMI2; 0xAA on AV1/S-Video/YPbPr/VGA; meaning inferred from that difference, not documented).
+  // EXPLORATORY HDMI/DVI sound gate (host-side sound only; the audio DSP is not emulated): true while the firmware routes HDMI connector `port`
+  // (1/2) to the scaler (bank 1 reg 0x02 & 7 = 7 and 0x1F221384 as above) and that connector has a cable. The audio input mux is checked by the caller.
   bool hdmiAudioRouted(int port) const {
     const auto sel = scByte(1, 0x08); if ((sel.known & 7) != 7 || (sel.value & 7) != 7) return false;
     const int p = hdmiSelectedPort(); if ((p == 0 ? 1 : p) != port) return false;
-    if (!(port == 2 ? hdmi2Timing : inputTiming).on) return false;
-    const RiuByte* mux = bytes_.findPtr(0x1f2258d0);
-    return mux && mux->known == 0xff && mux->value == 0xad;
+    return (port == 2 ? hdmi2Timing : inputTiming).on;
   }
   bool inputTimingActive() const { return hdmiCablePlugged() || (dtvTiming.on && dtvLockedMux() >= 0); }
   std::optional<uint8_t> inputTimingByte(uint32_t a) const {

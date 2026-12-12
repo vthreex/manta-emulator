@@ -44,6 +44,21 @@ AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO 
 * Not modelled: the per-port clock-lost bit (`805FB8BC`: bit 15 of `0x1F22145C` / `0x1F221460`); the live profile reads it 0 (clock present) for both ports
   via `--diagnostic-riu-zero-unknown-reads`, and the timing alone already decides NO SIGNAL.
 
+## Sound (HDMI1 / HDMI2, EXPLORATORY host-side sound)
+* Uses the shared source-sound player (`--exploratory-source-sound`, docs/source-sound-model.md): `source-sound=hdmi1=FILE|tone` / `source-sound=hdmi2=...`,
+  `...=off`. The audio DSP is not emulated: the PCM is the user's file or a tone, and the firmware's volume is not applied. Its mute is (1F225B18 bit 7).
+* When it plays, read from the original firmware (bank-resolved write logs + run summary `source_sound.registers`, host run from the live state):
+  * HDMI selected, **no signal**: audio input select `0x1F2258D0` = `0xAD` (writer `804FAE34`), speaker muted (`0x1F225B18` = `0xFF`). Same on HDMI1 and HDMI2.
+  * HDMI selected **with the generated signal**: the firmware detects a DVI source (banner `DVI1` / `DVI2`) and switches the audio input to `0xAA`, the value
+    it also writes for AV1 / S-Video / YPbPr / VGA, and unmutes (`0x1F225B18` = `0x33`). So with a DVI source it takes sound from an analog input, as TVs do for
+    DVI; which analog jack that is on this board is not known. `0xAD` is taken to be the HDMI (digital) audio input (inferred, not documented).
+* Model: the clip of `hdmiN` plays while the firmware routes that connector (`0x1F221384`, see HDMI2) with a cable to the scaler (bank 1 reg `0x02` & 7 = 7)
+  and the audio input is `0xAD` or `0xAA`, and the speaker is unmuted (`Riu::hdmiAudioRouted`, `Msd309Machine::hdmiAudibleSource`).
+* Results: HDMI1 cable + tone -> plays on HDMI1 (`playing: hdmi1`); HDMI2 cable + tone -> plays on HDMI2; HDMI1 cable only, HDMI2 selected, tone set for
+  HDMI2 -> silent (NO SIGNAL, muted); MUTE key (raw `0x0F`) -> `0x1F225B18` = `0xB3`, silent; `hdmi-signal=off` -> silent.
+* Tried and not kept: answering HDMI packet flag 0 (`0x1F221584` bit 0, read by `805FB0F8`) as set. The firmware reads it but still reports DVI and keeps
+  `0xAA`; the HDMI-mode decision needs more (AVI InfoFrame bytes around `0x1F204F00`, read by `805FB750`; `0x1F2213C0` read by `805FB908`). Not modelled.
+
 ## Picture (`--exploratory-input-picture FILE.bmp`, default: a built-in generated landscape with a colour-bar strip)
 Once the firmware detects the signal it programs the pipeline itself (bank-resolved write log, HDMI1 1080p60 vs no signal): capture window bank 1 regs
 `0x04`..`0x07` = V 41, H 192, 1080 x 1920; IPM fetch 1920 / 1080 lines (bank 0x12); scaling 1:1 (bank 0x23; the panel LC420WUE is 1920x1080);
@@ -86,5 +101,5 @@ The 3D key opens the original '3D Set' page: 3D On/Off, 3D Mode (AUTO, side by s
 
 ## Not modelled yet
 * HDMI packets (flag 0 / AVI InfoFrame) -> the banner says DVI1, as a real set does for a source that sends no HDMI packets (e.g. a DVI source).
-* Gamma/DLC/sharpness/noise reduction, audio from HDMI, HDCP, and the sub window. Colour/Tint are folded into the same matrix by the firmware
+* Gamma/DLC/sharpness/noise reduction, real HDMI (digital) audio (see Sound), HDCP, and the sub window. Colour/Tint are folded into the same matrix by the firmware
   (expected, not yet tested by a register diff).

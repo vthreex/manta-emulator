@@ -3086,6 +3086,7 @@ std::string Msd309Machine::soundSource() const {
     const unsigned adc = riu_.storedValue(0x1f204a04, 2);
     return adc == 0x6000 ? "ypbpr" : adc == 0x4000 ? "vga" : "";
   }
+  if ((sel.value & 7) == 7) return hdmiAudibleSource();   // DVI: the HDMI video path with the analog audio input (docs/hdmi-input-model.md "Sound")
   if ((sel.value & 7) == 4) {
     if (riu_.knownBits(0x1f204a00, 1) != 0xff) return {};
     const unsigned vd = riu_.storedValue(0x1f204a00, 1);
@@ -3097,7 +3098,14 @@ std::string Msd309Machine::soundSource() const {
   }
   return {};
 }
-std::string Msd309Machine::hdmiAudibleSource() const { return {}; }
+// EXPLORATORY HDMI/DVI sound (docs/hdmi-input-model.md "Sound"): the connector the firmware routes to the scaler, if it has a cable (Riu::hdmiAudioRouted).
+// Called for audio mux 0xAD (the HDMI audio input, set while HDMI has no signal) and for 0xAA with the HDMI video path: with the generated (DVI)
+// signal the firmware switches the audio to 0xAA, the analog input it also uses for AV/YPbPr/VGA, as a TV does for DVI sound.
+std::string Msd309Machine::hdmiAudibleSource() const {
+  if (riu_.hdmiAudioRouted(1)) return "hdmi1";
+  if (riu_.hdmiAudioRouted(2)) return "hdmi2";
+  return {};
+}
 void Msd309Machine::serviceSourceSound() {
   if (!sourceSound_ || sourceSound_->empty()) return;
   const std::string was = sourceSound_->playing();
