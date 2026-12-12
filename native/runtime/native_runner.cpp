@@ -442,6 +442,13 @@ EMSCRIPTEN_KEEPALIVE int manta_step(double n) {
   }
   return web->done ? 1 : 0;
 }
+// Ends the session as a stop would (the run summary, --summary file and diagnostics are written). Host checks and diagnostics only.
+EMSCRIPTEN_KEEPALIVE void manta_finish() {
+  if (!web || web->done) return;
+  web->done = true;
+  web->bus.sync(web->c, web->pc);
+  web->a.finish(web->pc, web->c.fatal);
+}
 EMSCRIPTEN_KEEPALIVE double manta_dispatches() { return web ? double(web->a.dispatches) : 0.0; }
 // Remote function name as used by the desktop build ("MENU", "UP", "DIGIT_8", "raw=0x15", ...).
 EMSCRIPTEN_KEEPALIVE void manta_key(const char* function) {
