@@ -26,9 +26,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: android-actions/setup-android@v3
-      - name: Install the NDK and CMake
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36"
+      - name: Install the NDK and CMake (into the runner's preinstalled Android SDK)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" > /dev/null
       - name: Recompile the firmware (native/gen)
         run: python3 android/tools/prepare_gen.py
       - name: Build the APK
