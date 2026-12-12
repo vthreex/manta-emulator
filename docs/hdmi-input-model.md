@@ -30,6 +30,20 @@ are generated from standard CEA-861 / VESA timings; nothing here is a measuremen
 The generated timing answers only while the firmware selects the digital input: SC bank 1 reg `0x02` bits 2:0 = 7 (observed HDMI `0x407`/`0x487`,
 AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO SIGNAL.
 
+## HDMI2 (second connector)
+* Port select, from the original firmware: its source switch writes `0x1F221384` bits 2:0 = **2** when HDMI1 is selected (writer `806013B0`) and **1** when
+  HDMI2 is selected (writer `80601484`); the PM register `0x1F001D2C` bits 5:3 follow the same 2 / 1 pattern. Found by a bank-resolved write-log diff
+  (host run from the live state, HDMI1 = raw `0xF7` vs HDMI2 via SOURCE raw `0x41`, DOWN x3, OK). Only these two values are observed; other bits unknown.
+* Model (EXPLORATORY): each connector has its own cable. The timing (and the picture) answered while bank 1 reg `0x02` & 7 = 7 is the cable on the
+  connector named by `0x1F221384`; before the firmware has written it (unknown) the HDMI1 cable answers, as before this model; any other value = no cable.
+* Run time: `hdmi-signal=2:MODE` / `hdmi-signal=2:off`, `input-picture=2:FILE.bmp` (empty = built-in). No prefix (or `1:`) = HDMI1, unchanged.
+  Startup: `--exploratory-hdmi2-signal MODE`.
+* Results (host run, live state, same INFO key): HDMI1 cable only + HDMI2 selected -> NO SIGNAL (banner `HDMI2`); HDMI2 cable 720p50 -> **DVI2 720p@50Hz**
+  with its own picture; HDMI2 cable only + HDMI1 -> NO SIGNAL; both plugged, HDMI1 -> HDMI2 via the list -> each shows its own picture; `hdmi-signal=2:off`
+  while on HDMI2 -> NO SIGNAL dialog.
+* Not modelled: the per-port clock-lost bit (`805FB8BC`: bit 15 of `0x1F22145C` / `0x1F221460`); the live profile reads it 0 (clock present) for both ports
+  via `--diagnostic-riu-zero-unknown-reads`, and the timing alone already decides NO SIGNAL.
+
 ## Picture (`--exploratory-input-picture FILE.bmp`, default: a built-in generated landscape with a colour-bar strip)
 Once the firmware detects the signal it programs the pipeline itself (bank-resolved write log, HDMI1 1080p60 vs no signal): capture window bank 1 regs
 `0x04`..`0x07` = V 41, H 192, 1080 x 1920; IPM fetch 1920 / 1080 lines (bank 0x12); scaling 1:1 (bank 0x23; the panel LC420WUE is 1920x1080);
@@ -66,7 +80,7 @@ The 3D key opens the original '3D Set' page: 3D On/Off, 3D Mode (AUTO, side by s
 * Test pictures: any side-by-side / top-bottom image through "Picture..."; a wrongly chosen mode mixes the wrong halves, as on a real set.
 
 ## Run time and browser
-* Remote functions `hdmi-signal=MODE` / `hdmi-signal=off` (plug / unplug) and `input-picture=FILE.bmp` (empty = built-in), e.g. in `--ir-script`.
+* Remote functions `hdmi-signal=[PORT:]MODE` / `hdmi-signal=[PORT:]off` (plug / unplug, PORT 1 or 2, default 1) and `input-picture=[PORT:]FILE.bmp` (empty = built-in), e.g. in `--ir-script`.
 * Live page box "HDMI input": mode list, "Picture..." (any image, converted to a 32-bit BMP in the browser), "Switch to HDMI1" (raw `0xF7`), Plug in / Unplug.
   After Restart/Reboot a plugged cable is plugged in again.
 
