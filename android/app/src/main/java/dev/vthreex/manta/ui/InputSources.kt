@@ -91,7 +91,13 @@ object InputWiring {
             plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "vga-signal=$mode") },
             unplug = listOf("vga-signal=off")),
     )
-    val sound: Map<Source, SoundWire> = emptyMap()
+    // PR #10 (ATV + analog) and #11 (HDMI): host-side sound, needs --exploratory-source-sound in the profile args (prepare_assets.py adds it).
+    // Plays only while the firmware selects that source, it has a signal and the firmware's own mute is off. FILE = WAV/MP3, or "tone".
+    val sound: Map<Source, SoundWire> = listOf(Source.ATV, Source.AV1, Source.AV2, Source.SVIDEO, Source.SCART, Source.YPBPR, Source.VGA,
+        Source.HDMI1, Source.HDMI2).associateWith { s ->
+        val id = s.name.lowercase()
+        SoundWire(plug = { f -> listOf("source-sound=$id=$f") }, unplug = listOf("source-sound=$id=off"))
+    }
 }
 
 /**
