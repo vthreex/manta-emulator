@@ -1,7 +1,9 @@
 name: Release
 # Releases happen on their own: bump the version in VERSION (e.g. 1.2.0) and merge to master, and this builds the Windows emulator, runs the
 # tests and publishes release v<VERSION>. Pushing a tag like v1.2.0, or running it by hand with a tag name, still works too.
-# The package contains no firmware images: bring your own dump (see firmware/README.md).
+# The Windows package contains no firmware images: bring your own dump (see firmware/README.md).
+# The Android APK is attached too (built in parallel, uploaded once the Windows job has created the release). Like the Android app
+# workflow artifact and the GitHub Pages live build, the APK carries the recompiled firmware and the live save state.
 on:
   push:
     tags: ['v*']
@@ -72,3 +74,64 @@ jobs:
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) { gh release upload $env:TAG $env:PKG --clobber }
           else { gh release create $env:TAG $env:PKG --title "Manta emulator $env:TAG" --generate-notes --target $env:GITHUB_SHA }
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"
+          elif [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"
+          else tag="v$(tr -d '[:space:]' < VERSION)"; fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad release tag '$tag'"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the NDK and CMake (into the runner's preinstalled Android SDK)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" > /dev/null
+      - name: Recompile the firmware (native/gen)
+        run: python3 android/tools/prepare_gen.py
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleRelease --console=plain
+      - name: Name the APK after the release
+        run: |
+          shopt -s nullglob
+          apks=(android/app/build/outputs/apk/release/*.apk)
+          [ ${#apks[@]} -eq 1 ] || { echo "expected one release APK, found ${#apks[@]}"; exit 1; }
+          mkdir -p dist
+          cp "${apks[0]}" "dist/manta-tv-${{ steps.tag.outputs.tag }}-android-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manta-android-apk-release
+          path: dist/*.apk
+          if-no-files-found: error
+  android-publish:
+    # waits for windows-release so the release exists (no race between two jobs both trying to create it)
+    needs: [windows-release, android-apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manta-android-apk-release
+          path: dist
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.android-apk.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.apk --clobber

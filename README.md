@@ -37,7 +37,7 @@ Sunplus boot logos (recovered from the flash images), the 632-bitmap OSD atlas a
 ## Quick start
 
 - **Browser:** open the showcase page, choose **Live firmware**, press Start.
-- **Android:** the app in `android/` (Material 3, arm64, no root needed): the same recompiled firmware and live profile as the browser, as native code. Build with `cd android && ./gradlew assembleRelease`, or take the APK artifact of the *Android app* workflow. See [docs/android-app.md](docs/android-app.md).
+- **Android:** the app in `android/` (Material 3, arm64, no root needed): the same recompiled firmware and live profile as the browser, as native code. Build with `cd android && ./gradlew assembleRelease`, or grab `manta-tv-v<version>-android-arm64.apk` from [Releases](../../releases) (also the APK artifact of the *Android app* workflow). See [docs/android-app.md](docs/android-app.md).
 - **Desktop GUI:** `python frontend/manta_control.py` (Qt control centre: remote, inputs, machine settings, live preview). See [docs/frontend.md](docs/frontend.md).
 - **Command line** (native engine from a save state, headless):
 
