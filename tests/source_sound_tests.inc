@@ -1,4 +1,4 @@
-// Unit tests for the EXPLORATORY source sound player (src/audio/source_sound.*). No firmware needed.
+// Unit tests for the EXPLORATORY source sound player (src/audio/source_sound.*). No firmware needed. Included by core_tests.cpp.
 #include "audio/source_sound.hpp"
 #include <cmath>
 #include <cstdio>
@@ -7,21 +7,20 @@
 #include <string>
 #include <vector>
 
-using manta::SourceSound;
-static int failures = 0;
-#define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+#define EXPECT(c) require((c), "source sound: " #c)
 
-static void put16(std::ofstream& f, uint16_t v) { f.put(char(v)); f.put(char(v >> 8)); }
-static void put32(std::ofstream& f, uint32_t v) { put16(f, uint16_t(v)); put16(f, uint16_t(v >> 16)); }
-static std::string writeWav(const std::string& path, unsigned rate, unsigned ch, const std::vector<int16_t>& s) {
+static void ssPut16(std::ofstream& f, uint16_t v) { f.put(char(v)); f.put(char(v >> 8)); }
+static void ssPut32(std::ofstream& f, uint32_t v) { ssPut16(f, uint16_t(v)); ssPut16(f, uint16_t(v >> 16)); }
+static std::string ssWriteWav(const std::string& path, unsigned rate, unsigned ch, const std::vector<int16_t>& s) {
   std::ofstream f(path, std::ios::binary);
-  f.write("RIFF", 4); put32(f, 36 + uint32_t(s.size() * 2)); f.write("WAVEfmt ", 8); put32(f, 16); put16(f, 1); put16(f, uint16_t(ch));
-  put32(f, rate); put32(f, rate * ch * 2); put16(f, uint16_t(ch * 2)); put16(f, 16); f.write("data", 4); put32(f, uint32_t(s.size() * 2));
-  for (auto v : s) put16(f, uint16_t(v));
+  f.write("RIFF", 4); ssPut32(f, 36 + uint32_t(s.size() * 2)); f.write("WAVEfmt ", 8); ssPut32(f, 16); ssPut16(f, 1); ssPut16(f, uint16_t(ch));
+  ssPut32(f, rate); ssPut32(f, rate * ch * 2); ssPut16(f, uint16_t(ch * 2)); ssPut16(f, 16); f.write("data", 4); ssPut32(f, uint32_t(s.size() * 2));
+  for (auto v : s) ssPut16(f, uint16_t(v));
   return path;
 }
 
-int main() {
+static void sourceSoundTests() {
+  using manta::SourceSound;
   constexpr uint64_t kClock = 312000000;   // virtual timebase
   // built-in tone: 1 s, stereo, 1 kHz, about -12 dBFS
   auto tone = SourceSound::load("tone");
@@ -32,7 +31,7 @@ int main() {
 
   // WAV: 24 kHz mono is resampled to 48 kHz stereo (duration kept, both channels equal)
   std::vector<int16_t> mono(24000, 1000);
-  auto clip = SourceSound::load(writeWav("source_sound_test_mono.wav", 24000, 1, mono));
+  auto clip = SourceSound::load(ssWriteWav("source_sound_test_mono.wav", 24000, 1, mono));
   EXPECT(clip->pcm.size() / 2 > 47990 && clip->pcm.size() / 2 <= 48000);
   EXPECT(clip->pcm[100] == clip->pcm[101] && std::abs(clip->pcm[100] - 1000) <= 1);
   bool threw = false;
@@ -64,6 +63,5 @@ int main() {
   s.advance(4 * kClock, "atv");
   EXPECT(s.playing().empty() && !s.has("atv"));
   std::remove("source_sound_test_mono.wav"); std::remove("source_sound_test_bad.wav");
-  if (!failures) std::puts("source_sound_tests: all passed");
-  return failures ? 1 : 0;
 }
+#undef EXPECT
