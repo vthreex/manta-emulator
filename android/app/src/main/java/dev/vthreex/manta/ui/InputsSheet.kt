@@ -75,6 +75,11 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import dev.vthreex.manta.engine.EmulatorController
 import java.io.File
 import java.io.FileOutputStream
@@ -90,7 +95,8 @@ import java.nio.ByteOrder
 @Composable
 fun InputsSheet(onDismiss: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(1) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Opens fully: a half-open sheet put the open HDMI 1 card below the fold and made the first swipe move the sheet, not the list.
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Inputs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             PrimaryTabRow(selectedTabIndex = tab) {
@@ -132,10 +138,12 @@ private fun TvTab() {
 
 @Composable
 private fun NormalTab() {
-    var open by rememberSaveable { mutableStateOf<String?>(Source.HDMI1.name) }
+    // Cards open and close on their own. Opening one used to close the others, and the space freed above made the list jump
+    // so the card just tapped slid out of view.
+    var open by rememberSaveable { mutableStateOf(listOf(Source.HDMI1.name)) }
     Text("Plug a signal into any input, then switch the TV to it. Greyed-out inputs have no signal model yet: switching still works, " +
         "the TV just shows NO SIGNAL there.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Source.NORMAL.forEach { s -> SourceCard(s, open == s.name) { open = if (open == s.name) null else s.name } }
+    Source.NORMAL.forEach { s -> SourceCard(s, s.name in open) { open = if (s.name in open) open - s.name else open + s.name } }
 }
 
 @Composable
@@ -143,7 +151,13 @@ private fun SourceCard(src: Source, expanded: Boolean, onToggle: () -> Unit) {
     val wire = InputWiring.signal[src]
     val plugged = NormalInputState.plugged[src] == true
     val content = if (wire == null) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+    // A card opened by a tap scrolls into view once it has grown, so its controls aren't left below the edge of the sheet.
+    val inView = remember { BringIntoViewRequester() }
+    var tapped by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded, tapped) {
+        if (expanded && tapped) { delay(450); inView.bringIntoView(); tapped = false }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh), modifier = Modifier.bringIntoViewRequester(inView)) {
         ListItem(
             headlineContent = { Text(src.label, color = content) },
             supportingContent = { Text(src.kind) },
@@ -155,7 +169,7 @@ private fun SourceCard(src: Source, expanded: Boolean, onToggle: () -> Unit) {
                 }
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable(onClick = onToggle),
+            modifier = Modifier.clickable { tapped = !expanded; onToggle() },
         )
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

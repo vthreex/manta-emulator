@@ -47,6 +47,12 @@ object EmulatorController {
     val log: StateFlow<List<String>> = _log.asStateFlow()
 
     private val keys = ConcurrentLinkedQueue<String>()
+    /** A key sequence timed in guest dispatches, not wall-clock: (dispatches after the previous key, function). */
+    private class Script(val steps: List<Pair<Double, String>>, val done: () -> Unit)
+    private val scripts = ConcurrentLinkedQueue<Script>()
+    private var running: Script? = null
+    private var runningIndex = 0
+    private var runningDue = 0.0
     @Volatile private var paused = false
     @Volatile var soundOn = true
     @Volatile private var thread: Thread? = null
@@ -80,6 +86,31 @@ object EmulatorController {
     }
 
     fun key(function: String) { keys.add(function) }
+
+    /**
+     * Sends [steps] on the guest thread, each one the given number of guest dispatches after the previous one (the first after the script
+     * starts), so the timing is the same on a fast phone, a slow phone, a throttled one or a paused one. [done] runs on the guest thread after
+     * the last key (or at once if the machine is not running). Scripts run one after another.
+     */
+    fun keyScript(steps: List<Pair<Double, String>>, done: () -> Unit = {}) {
+        if (thread == null || _state.value !is EmuState.Running) { done(); return }
+        scripts.add(Script(steps, done))
+    }
+
+    /** Delivers due script keys; returns how many dispatches until the next one (or [Double.POSITIVE_INFINITY]). */
+    private fun pumpScript(): Double {
+        while (true) {
+            val sc = running ?: (scripts.poll() ?: return Double.POSITIVE_INFINITY).also {
+                running = it; runningIndex = 0; runningDue = MantaNative.nativeDispatches() + (it.steps.firstOrNull()?.first ?: 0.0)
+            }
+            if (runningIndex >= sc.steps.size) { running = null; runCatching { sc.done() }; continue }
+            val left = runningDue - MantaNative.nativeDispatches()
+            if (left > 0) return left
+            MantaNative.nativeKey(sc.steps[runningIndex].second)
+            runningIndex++
+            if (runningIndex < sc.steps.size) runningDue = MantaNative.nativeDispatches() + sc.steps[runningIndex].first
+        }
+    }
 
     fun setPaused(p: Boolean) {
         paused = p
@@ -162,7 +193,10 @@ object EmulatorController {
             val t0 = SystemClock.elapsedRealtimeNanos()
             while (true) { val k = keys.poll() ?: break; MantaNative.nativeKey(k) }
             var r = 0
-            while (r == 0 && SystemClock.elapsedRealtimeNanos() - t0 < 16_000_000L) r = MantaNative.nativeStep(500_000.0)
+            while (r == 0 && SystemClock.elapsedRealtimeNanos() - t0 < 16_000_000L) {
+                val next = pumpScript()
+                r = MantaNative.nativeStep(minOf(500_000.0, maxOf(1.0, next)))
+            }
             // sound: blocking writes pace the machine to the sound's real time while it plays (the firmware's DTV decode runs ahead otherwise)
             while (true) {
                 val n = MantaNative.nativeAudioRead(pcm)
@@ -174,6 +208,8 @@ object EmulatorController {
             if (seq != lastSeq && seq > 0) { lastSeq = seq; frames++; anyFrame = true }
             perf?.reportWork(SystemClock.elapsedRealtimeNanos() - t0)
             if (r != 0) {
+                running?.let { runCatching { it.done() } }; running = null
+                while (true) { val sc = scripts.poll() ?: break; runCatching { sc.done() } }
                 track?.release()
                 val why = lastStop.ifEmpty { "the emulated machine stopped" }
                 _state.value = EmuState.Stopped(if (why.contains("whole-chip reset")) "the firmware restarted the TV ($why)" else why)
