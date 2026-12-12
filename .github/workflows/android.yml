@@ -1,0 +1,41 @@
+name: Android app
+# Builds the Android app (android/): recompiles the stock firmware into native/gen, compiles it with the NDK for arm64, packs the live profile.
+# The APK is uploaded as a workflow artifact (it contains the firmware and the save state, like the GitHub Pages live build).
+on:
+  pull_request:
+    paths: ['android/**', 'native/**', 'src/**', 'site/live/**', 'configs/input/**', '.github/workflows/android.yml']
+  push:
+    branches: [master]
+    paths: ['android/**', 'native/**', 'src/**', 'site/live/**', 'configs/input/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK and CMake
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36"
+      - name: Recompile the firmware (native/gen)
+        run: python3 android/tools/prepare_gen.py
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleRelease --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manta-android-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

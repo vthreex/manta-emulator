@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- a TV: panel, screen with the firmware's lime menu highlight, stand -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,36h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4H30a4,4 0,0 1,-4 -4V40a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#062B45" android:pathData="M31,41h46v24h-46z"/>
+    <path android:fillColor="#C6E33A" android:pathData="M45,48h22v4h-22z"/>
+    <path android:fillColor="#7FB6D8" android:pathData="M45,55h18v2h-18zM45,59h14v2h-14z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M48,70h12l3,5h-18z"/>
+</vector>

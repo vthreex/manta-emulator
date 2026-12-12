@@ -404,10 +404,14 @@ int nativeRun(Msd309Machine& machine) {
 }
 
 #ifdef MANTA_WEB
-// Browser build (Emscripten, no threads): the page's frame loop calls manta_step() for a slice of guest instructions, pushes remote functions with
+// Browser build (and the Android app, which embeds it the same way) (Emscripten, no threads): the page's frame loop calls manta_step() for a slice of guest instructions, pushes remote functions with
 // manta_key() and reads the latest published GOP preview frame (composed like the Linux presenter: guest pixels, else the video-plane colour, else
 // black, padded to the whole panel) with manta_frame_*. Same machine, same recompiled firmware, same options as the desktop build.
+#ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
+#else   // Android app (android/, -DMANTA_ANDROID): the same step-wise session, called from JNI (android/app/src/main/cpp/manta_jni.cpp)
+#define EMSCRIPTEN_KEEPALIVE __attribute__((used, visibility("default")))
+#endif
 #include <memory>
 namespace {
 struct WebSession {
