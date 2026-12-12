@@ -32,7 +32,7 @@ enum class Source(val label: String, val kind: String, val listIndex: Int, val d
     HDMI2("HDMI 2", "HDMI port 2", 8, null, Icons.Outlined.SettingsInputHdmi),
     VGA("VGA", "PC analogue RGB", 9, 0xF5, Icons.Outlined.DesktopWindows);
 
-    /** File names under the profile root for this source's picture and sound (the runtime functions take paths relative to it). */
+    /** File names under the profile root (note: input-picture= is one shared picture in the emulator, so the last plugged source's picture wins) for this source's picture and sound (the runtime functions take paths relative to it). */
     val picturePath get() = "data/input-${name.lowercase()}.bmp"
     fun soundPath(ext: String) = "data/sound-${name.lowercase()}.$ext"
 
@@ -70,6 +70,13 @@ object InputWiring {
         Source.HDMI1 to SignalWire(HDMI_MODES, picture = true,
             plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "hdmi-signal=$mode") },
             unplug = listOf("hdmi-signal=off")),
+        // PR #8: analog ADC path. Same mode list as HDMI. Each cable only shows while its own connector is selected.
+        Source.YPBPR to SignalWire(HDMI_MODES, picture = true,
+            plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "ypbpr-signal=$mode") },
+            unplug = listOf("ypbpr-signal=off")),
+        Source.VGA to SignalWire(HDMI_MODES, picture = true,
+            plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "vga-signal=$mode") },
+            unplug = listOf("vga-signal=off")),
     )
     val sound: Map<Source, SoundWire> = emptyMap()
 }
