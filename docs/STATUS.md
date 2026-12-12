@@ -23,7 +23,7 @@ Older status pages and session logs live in [history/](history/).
 | Remote | works | real IR path | Proven keys: [ir-key-semantics](ir-key-semantics.md). Unproven: VOL, INDEX, ZOOM, REVEAL, HOLD, RADIO, L/R, REPEAT |
 | USB pendrive: media player browsing, SW update to "Success." | works | real driver, exploratory USB device | [usb-pendrive](usb-pendrive.md). Photo (JPEG) and video playback: missing |
 | HDMI input (still picture) | works | exploratory signal | Firmware detects/names the mode and unmutes; picture passes through firmware colour matrix ([hdmi-input-model](hdmi-input-model.md)) |
-| YPbPr / VGA input (still picture) | works | exploratory signal | `ypbpr-signal=` / `vga-signal=`; firmware names the mode (YPBPR 1080p@60Hz, VGA 1024x768@60Hz) ([analog-input-model](analog-input-model.md)) |
+| YPbPr / VGA input (still picture) | works | exploratory signal | `ypbpr-signal=` / `vga-signal=`; firmware names the mode (YPBPR 1080p@60Hz, VGA 1024x768@60Hz); VGA "Auto Adjusting..." finishes (exploratory ADC auto-phase handshake, 1.2.1) ([analog-input-model](analog-input-model.md)) |
 | 3D (SBS / TB from HDMI) | works | exploratory | Key raw `0x00`; 50/50 eye mix (assumed passive panel) |
 | ATV: tuner, search, fine tune, picture, interference | works | exploratory tuner + station model | [atv-tuner-model](atv-tuner-model.md) |
 | ATV teletext | partly | exploratory VBI feed, real decoder | Written by another model and not reviewed ([atv-teletext-model](atv-teletext-model.md)) |

@@ -742,6 +742,20 @@ public:
     if ((*mux & 0xf000) == 0x4000 && vgaTiming.on) return &vgaTiming;
     return nullptr;
   }
+  // EXPLORATORY ADC auto-phase result (docs/analog-input-model.md "Auto Adjust"): the firmware's phase search (805E86E8) sets each ADC phase,
+  // waits, then calls the reader 805F2244, which polls SC bank 1 reg 0x19 bit 1 (805FCFA0) until it reads 1 (at most 500 polls), until it
+  // reads 0 (at most ~1000), reads the 32-bit value in regs 0x1B:0x1A (805FCF18) and keeps it only if bit 1 still reads 1; up to 100 tries.
+  // With these registers unmodelled every sample timed out (~100 000 polls each) and VGA stayed on "Auto Adjusting...". Answered only while
+  // a generated YPbPr/VGA signal is selected on the analog path (bank 1 reg 0x02 bits 2:0 = 0). The ready bit's real timing is unknown: it
+  // follows the firmware's own handshake (4 polls high, 4 low). The value is the same at every phase (a generated signal has no sampling
+  // phase), so the search keeps its first phase. Not a measurement of the real ADC.
+  uint64_t autoPhaseReads = 0;
+  bool autoPhaseActive() const {
+    if (scBank() != 1u) return false;
+    auto sel = scByte(1, 0x08); if ((sel.known & 7) != 7 || (sel.value & 7) != 0) return false;
+    return analogTimingSelected() != nullptr;
+  }
+  static constexpr uint32_t kAutoPhaseValue = 0x00100000u;   // arbitrary, phase-independent, non-zero
   // the generated external signal (HDMI / YPbPr / VGA) the firmware's input selection reaches now; HDMI while plugged and no analog input is selected
   // (keeps the HDMI presenter behaviour of earlier runs)
   const InputTiming* externalInputTiming() const {

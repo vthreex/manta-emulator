@@ -351,6 +351,23 @@ void riuTests() {
   r.write(0x1f201300, 1, 0x42, 0, 0, 31);
   require(r.uart == "X", "DLAB divisor write is not a transmitted character");
 }
+// EXPLORATORY ADC auto-phase handshake (docs/analog-input-model.md "Auto Adjust"): answered only while a generated VGA/YPbPr signal is
+// selected on the analog path; the ready bit (bank 1 reg 0x19 bit 1) follows the firmware's poll bounds and the value is phase-independent.
+void autoPhaseTests() {
+  manta::Riu r; r.event = [](const auto &, auto, auto, auto, const auto &) {};
+  r.write(0x1f205e00, 2, 1, 0, 0, 1);        // SC bank 1
+  r.write(0x1f205e08, 2, 0x80, 0, 0, 2);     // bank 1 reg 0x02: analog ADC path (observed VGA value)
+  r.write(0x1f204a04, 2, 0x4000, 0, 0, 3);   // ADC mux: VGA (observed)
+  require(!r.autoPhaseActive(), "auto phase stays unmodelled without a generated signal");
+  r.vgaTiming.on = true;
+  require(r.autoPhaseActive(), "auto phase answers with a VGA cable on the selected analog path");
+  std::vector<int> bits; for (int i = 0; i < 8; ++i) bits.push_back((r.read(0x1f205e64, 2, 0, 0, 10 + i) >> 1) & 1);
+  require(bits == std::vector<int>({0, 0, 0, 0, 1, 1, 1, 1}), "ready bit: 4 polls low, 4 polls high");
+  const uint32_t value = r.read(0x1f205e68, 2, 0, 0, 20) | (r.read(0x1f205e6c, 2, 0, 0, 21) << 16);
+  require(value == manta::Riu::kAutoPhaseValue && r.stopReason.empty(), "32-bit phase value in regs 0x1B:0x1A");
+  r.write(0x1f204a04, 2, 0x6000, 0, 0, 30);  // YPbPr selected, only the VGA cable plugged
+  require(!r.autoPhaseActive(), "a VGA cable does not answer for the YPbPr connector");
+}
 void gpioTests() {
   manta::GpioI2c g;
   {
@@ -2918,6 +2935,7 @@ void i2GlyphAlphaTests(){
 int main() {
   try {
     i2GlyphAlphaTests();
+    autoPhaseTests();
     hypothesisKindTests();
     {
       manta::AvdMcuBus bus;std::map<uint32_t,manta::VdByte> bytes;
