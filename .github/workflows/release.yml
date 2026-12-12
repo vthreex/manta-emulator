@@ -1,9 +1,12 @@
 name: Release
-# Push a tag like v1.2.0 (or run it by hand with a tag name) to build the Windows emulator, run the tests and publish a release.
+# Releases happen on their own: bump the version in VERSION (e.g. 1.2.0) and merge to master, and this builds the Windows emulator, runs the
+# tests and publishes release v<VERSION>. Pushing a tag like v1.2.0, or running it by hand with a tag name, still works too.
 # The package contains no firmware images: bring your own dump (see firmware/README.md).
 on:
   push:
     tags: ['v*']
+    branches: [master]
+    paths: ['VERSION']
   workflow_dispatch:
     inputs:
       tag:
@@ -15,10 +18,20 @@ jobs:
   windows-release:
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+      - name: Pick the release tag
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if ($env:INPUT_TAG) { $tag = $env:INPUT_TAG }
+          elseif ($env:REF_TYPE -eq 'tag') { $tag = $env:REF_NAME }
+          else { $tag = 'v' + (Get-Content VERSION -Raw).Trim() }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "bad release tag '$tag'" }
+          "TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
