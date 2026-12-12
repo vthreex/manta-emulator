@@ -3837,6 +3837,7 @@ std::string Msd309Machine::summary() const {
   if(options_.exploratoryPmIrRptLatch)s<<",\n  \"exploratory_pm_ir_rpt_latch\": true";
   if(!options_.exploratoryYpbprSignal.empty())s<<",\n  \"exploratory_ypbpr_signal\": \""<<options_.exploratoryYpbprSignal<<"\"";
   if(!options_.exploratoryVgaSignal.empty())s<<",\n  \"exploratory_vga_signal\": \""<<options_.exploratoryVgaSignal<<"\"";
+  if(riu_.autoPhaseReads)s<<",\n  \"exploratory_adc_auto_phase_reads\": "<<riu_.autoPhaseReads;   // EXPLORATORY ADC auto-phase handshake (riu.hpp)
   if(options_.candidatePmIrFifo)s<<",\n  \"pm_ir_fifo_pops\": "<<riu_.pmIrFifo().pops()<<",\n  \"pm_ir_fifo_received\": "<<riu_.pmIrFifo().received();
   if(!irLog_.empty()){
     s<<",\n  \"virtual_remote_log\": [";

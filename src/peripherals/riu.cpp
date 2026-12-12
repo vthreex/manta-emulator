@@ -1037,6 +1037,18 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   { uint8_t irb=0; if(n==1&&irPeriodRead(a,irb))return irb; }
   if(dvbtPollTimer.divider)dvbtTimerClock=tick;
   if (tick >= writeLogFrom && (readLog.size() < 6000 || readLog.count(a))) { auto& s = readLog[a]; if (!s.count) s.firstPc = pc; ++s.count; s.width = n; }
+  if(a>=0x1f205e64u && a<0x1f205e70u && n<=2 && (vgaTiming.on || ypbprTiming.on) && autoPhaseActive()){   // EXPLORATORY ADC auto-phase (riu.hpp)
+    uint32_t v=0;
+    for(unsigned i=0;i<n;++i){
+      const uint32_t b=a+i; uint8_t byte=0;
+      if(b==0x1f205e64u){ const auto known=scByte(1,0x64); byte=uint8_t(known.value&known.known&~2u); if((autoPhaseReads++&7)>=4)byte|=2; }   // bit 1 ready
+      else if(b==0x1f205e65u){ const auto known=scByte(1,0x65); byte=uint8_t(known.value&known.known); }
+      else if(b>=0x1f205e68u && b<0x1f205e6au)byte=uint8_t(kAutoPhaseValue>>(8*(b-0x1f205e68u)));          // reg 0x1A = value bits 15:0
+      else if(b>=0x1f205e6cu && b<0x1f205e6eu)byte=uint8_t(kAutoPhaseValue>>(16+8*(b-0x1f205e6cu)));       // reg 0x1B = value bits 31:16
+      v|=uint32_t(byte)<<(8*i);
+    }
+    return v;
+  }
   if(miu1DoneCycles && a==0x1f203104u && (n==2 || n==4)){
     uint32_t v=get(a,n)&knownBits(a,n);   // bits the guest wrote; never-written bits read 0 under the blanket hypothesis
     bool done=miu1.armed && tick-miu1.start>=miu1DoneCycles;
