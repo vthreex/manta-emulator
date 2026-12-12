@@ -90,8 +90,17 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     if (!o.exploratoryDtvDemod) throw std::runtime_error("--exploratory-dtv-audio needs --exploratory-dtv-demod");
     dtvAudio_ = std::make_unique<MpegAudio>();
     dtvAudio_->hostOutput = false;   // a host backend (desktop window, browser page) turns this on when it starts reading
-    if (!o.audioWav.empty()) { wav_ = std::make_unique<WavOut>(o.audioWav); dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); }; }
-  } else if (!o.audioWav.empty()) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio");
+  }
+  if (o.exploratorySourceSound) {   // EXPLORATORY source sound: host PCM for the source the firmware selects and unmutes (docs/source-sound-model.md)
+    sourceSound_ = std::make_unique<SourceSound>();
+    sourceSound_->hostOutput = false;   // a host backend turns this on when it starts reading
+  }
+  if (!o.audioWav.empty()) {
+    if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio or --exploratory-source-sound");
+    wav_ = std::make_unique<WavOut>(o.audioWav);
+    if (dtvAudio_) dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
+    if (sourceSound_) sourceSound_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
+  }
   if (!o.exploratoryAtvStations.empty()) setAtvStations(o.exploratoryAtvStations);
   if (!o.exploratoryDtvMuxes.empty()) setDtvMuxes(o.exploratoryDtvMuxes);
   riu_.candidateMiu = o.candidateMiu;
@@ -1022,7 +1031,7 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
   }
-  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
+  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
   if(!m.options_.historyPcs.empty() && a>=0x80000000u && a<0x81000000u)
     for(auto pc:m.options_.historyPcs)if(pc==a){m.publishPreview();break;}
   if(!m.watchSet_.empty() && a>=0x80000000u && a<0x81000000u && ((a>>2)&0x3fffff)<m.watchSet_.size()*8 && (m.watchSet_[((a>>2)&0x3fffff)>>3]>>(((a>>2)&0x3fffff)&7)&1)){
@@ -1482,7 +1491,7 @@ void Msd309Machine::codeHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
   m.prevPc_ = uint32_t(a);
   ++m.dispatches_;
   if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) m.copro_.run(0x4000);
-  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty())) m.serviceVirtualRemote();
+  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_)) m.serviceVirtualRemote();
   if (m.options_.previewStore && (m.dispatches_ & m.options_.previewMask) == 0 && m.previewDue()) m.publishPreviewLive();
   else if (!m.options_.gopFrameHistory.empty() && (m.dispatches_ & ((uint64_t(1) << m.options_.gopHistoryLog2) - 1)) == 0) m.publishPreview();
   m.recordPc(uint32_t(a));
@@ -1565,7 +1574,7 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
   }
-  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) m.serviceVirtualRemote();
+  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) m.serviceVirtualRemote();
 }
 // Fast mode, every instruction: remember the PC (exact only here) and make CP0 Count observable exactly like tickInstr does.
 void Msd309Machine::pcHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
@@ -2990,6 +2999,20 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
     return;
   }
   if (function.rfind("dtv-muxes=", 0) == 0) { setDtvMuxes(function.substr(10)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY DVB-T multiplexes"}); return; }
+  // EXPLORATORY source sound: "source-sound=SRC[=FILE|tone]" plugs a sound into source SRC, "source-sound=SRC=off" unplugs it
+  // (SRC: atv, av1, av2, svideo, scart, ypbpr, vga; see audibleSource()). Heard only while the firmware selects SRC and unmutes its speaker.
+  if (function.rfind("source-sound=", 0) == 0) {
+    if (!sourceSound_) { irLog_.push_back({dispatches_, function, -1, false, "needs --exploratory-source-sound"}); return; }
+    const std::string spec = function.substr(13);
+    const size_t eq = spec.find('=');
+    const std::string src = spec.substr(0, eq), what = eq == std::string::npos ? std::string() : spec.substr(eq + 1);
+    static const std::set<std::string> known = {"atv", "av1", "av2", "svideo", "scart", "ypbpr", "vga", "hdmi1", "hdmi2"};
+    if (!known.count(src)) { irLog_.push_back({dispatches_, function, -1, false, "unknown source (atv, av1, av2, svideo, scart, ypbpr, vga, hdmi1, hdmi2)"}); return; }
+    if (what == "off") { sourceSound_->set(src, nullptr); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY source sound removed from " + src}); return; }
+    try { sourceSound_->set(src, SourceSound::load(what)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY source sound " + src + " = " + (what.empty() ? "tone" : what)}); }
+    catch (const std::exception& e) { irLog_.push_back({dispatches_, function, -1, false, e.what()}); }
+    return;
+  }
   if (function.rfind("atv-stations=", 0) == 0) { setAtvStations(function.substr(13)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY ATV stations"}); return; }
   if (function.rfind("input-picture=", 0) == 0) {
     std::string file = function.substr(14);
@@ -3039,7 +3062,69 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
     irLog_.push_back({dispatches_, function, raw, false, std::string("deferred: ") + error.what()});
   }
 }
+// EXPLORATORY source sound gate (docs/source-sound-model.md). Read-only: every value is the ORIGINAL firmware's own last write.
+//  * speaker unmuted: 1F225B18 bit 7 clear. The firmware sets it with the MUTE key (0x26 -> 0xA6, with 1F225B44/B4C) and on every source
+//    switch while no signal is detected (0xFF); it clears it once a signal is found (ATV station locked: 0x26). VOL+/VOL- move the low bits.
+//  * audio input mux 1F2258D0 (also D4/EC): 0xAE on ATV, 0xAA on the analog line inputs (AV1, YPbPr seen), 0xAD on HDMI.
+//  * line input: the video path tells the connectors apart (SC bank 1 reg 0x02 bits 2:0 = 0 analog ADC: 1F204A04 = 0x6000 YPbPr,
+//    0x4000 VGA; = 4 CVBS/Y-C: 1F204A00 = 0x28 SCART, 0x18 S-Video, 0x08 AV1/AV2 with 1F204A08 = 0x0904 AV1, 0x0902 AV2).
+//    Observed after the firmware's own source switch to each input (host runs, docs/source-sound-model.md).
+std::string Msd309Machine::audibleSource() const {
+  if (riu_.knownBits(0x1f225b18, 1) != 0xff || (riu_.storedValue(0x1f225b18, 1) & 0x80)) return {};
+  return soundSource();
+}
+std::string Msd309Machine::soundSource() const {
+  if (riu_.knownBits(0x1f2258d0, 1) != 0xff) return {};
+  const unsigned mux = riu_.storedValue(0x1f2258d0, 1);
+  if (mux == 0xae) return "atv";   // its sound is the tuned station's: serviceSourceSound() also needs a locked station (atv-stations=...)
+  if (mux == 0xad) return hdmiAudibleSource();
+  if (mux != 0xaa) return {};
+  const auto sel = riu_.scByte(1, 0x08);
+  if ((sel.known & 7) != 7) return {};
+  if ((sel.value & 7) == 0) {
+    if (riu_.knownBits(0x1f204a04, 2) != 0xffff) return {};
+    const unsigned adc = riu_.storedValue(0x1f204a04, 2);
+    return adc == 0x6000 ? "ypbpr" : adc == 0x4000 ? "vga" : "";
+  }
+  if ((sel.value & 7) == 4) {
+    if (riu_.knownBits(0x1f204a00, 1) != 0xff) return {};
+    const unsigned vd = riu_.storedValue(0x1f204a00, 1);
+    if (vd == 0x28) return "scart";
+    if (vd == 0x18) return "svideo";
+    if (vd != 0x08 || (riu_.knownBits(0x1f204a08, 1) != 0xff)) return {};
+    const unsigned pin = riu_.storedValue(0x1f204a08, 1);   // AV1 and AV2 share 1F204A00 = 0x08; 1F204A08 picks the pin: 0x04 AV1, 0x02 AV2
+    return pin == 0x04 ? "av1" : pin == 0x02 ? "av2" : "";
+  }
+  return {};
+}
+std::string Msd309Machine::hdmiAudibleSource() const { return {}; }
+void Msd309Machine::serviceSourceSound() {
+  if (!sourceSound_ || sourceSound_->empty()) return;
+  const std::string was = sourceSound_->playing();
+  std::string src = audibleSource();
+  if (src == "atv" && riu_.atvLockedStation() < 0) src.clear();   // no station on the tuned frequency: nothing to hear
+  sourceSound_->advance(virtualTime_.cycles(dispatches_), src);
+  if (sourceSound_->playing() != was)
+    std::fprintf(stderr, "EXPLORATORY source sound at dispatch %llu: %s (firmware audio mux %02x, speaker %02x; firmware volume not applied)\n", (unsigned long long)dispatches_,
+                 sourceSound_->playing().empty() ? ("silent, was " + was).c_str() : ("playing " + sourceSound_->playing()).c_str(),
+                 riu_.storedValue(0x1f2258d0, 1), riu_.storedValue(0x1f225b18, 1));
+}
+void Msd309Machine::setAudioHost(bool output, bool pace) {
+  if (dtvAudio_) { dtvAudio_->hostOutput = output; dtvAudio_->paceToHost = pace; }
+  if (sourceSound_) { sourceSound_->hostOutput = output; sourceSound_->paceToHost = pace; }
+}
+size_t Msd309Machine::audioRead(int16_t* stereo, size_t frames) {
+  size_t n = dtvAudio_ ? dtvAudio_->read(stereo, frames) : 0;
+  if (!sourceSound_) return n;
+  if (!n) return sourceSound_->read(stereo, frames);
+  // Both models produced (only at a source switch): mix, saturating
+  audioMix_.resize(frames * 2);
+  const size_t m = sourceSound_->read(audioMix_.data(), frames);
+  for (size_t i = 0; i < m * 2; ++i) stereo[i] = int16_t(std::clamp(int(i < n * 2 ? stereo[i] : 0) + int(audioMix_[i]), -32768, 32767));
+  return std::max(n, m);
+}
 void Msd309Machine::serviceVirtualRemote() {
+  serviceSourceSound();
   for (size_t i = 0; i < sarReleases_.size();)
     if (sarReleases_[i].first <= dispatches_) { riu_.setSarInput(sarReleases_[i].second, 3300); sarReleases_.erase(sarReleases_.begin() + i); } else ++i;
   if (options_.remoteQueue) while (options_.remoteQueue->paused.load()) std::this_thread::sleep_for(std::chrono::milliseconds(4));   // front-end pause: no guest state changes while waiting
@@ -3508,6 +3593,12 @@ std::string Msd309Machine::summary() const {
         ", \"errors\": " + std::to_string(a.errors()) + ", \"dropped_packets\": " + std::to_string(a.droppedPackets()) + ", \"queued_packets\": " + std::to_string(a.queued()) +
         ", \"samples_out\": " + std::to_string(a.samplesOut()) + ", \"gaps\": " + std::to_string(a.gaps()) + ", \"host_overruns\": " + std::to_string(a.hostOverruns()) +
         ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": false}"; }()
+    << [&]{ if (!sourceSound_) return std::string(); const auto& a = *sourceSound_;
+        return ",\n  \"source_sound\": {\"exploratory\": true, \"plugged\": \"" + a.describe() + "\", \"audible_source\": \"" + audibleSource() +
+        "\", \"selected_source\": \"" + soundSource() + "\", \"registers\": \"" + [&]{ char t[160]; const auto sc = riu_.scByte(1, 0x08); std::snprintf(t, sizeof t, "1F225B18=%02x/%02x 1F2258D0=%02x/%02x SC1.02=%02x/%02x 1F204A00=%02x/%02x 1F204A04=%04x/%04x 1F204A08=%04x/%04x",
+          riu_.storedValue(0x1f225b18, 1), riu_.knownBits(0x1f225b18, 1), riu_.storedValue(0x1f2258d0, 1), riu_.knownBits(0x1f2258d0, 1), unsigned(sc.value), unsigned(sc.known),
+          riu_.storedValue(0x1f204a00, 1), riu_.knownBits(0x1f204a00, 1), riu_.storedValue(0x1f204a04, 2), riu_.knownBits(0x1f204a04, 2), riu_.storedValue(0x1f204a08, 2), riu_.knownBits(0x1f204a08, 2)); return std::string(t); }() + "\"" + ", \"playing\": \"" + a.playing() + "\", \"starts\": " + std::to_string(a.starts()) + ", \"samples_out\": " + std::to_string(a.samplesOut()) +
+        ", \"host_overruns\": " + std::to_string(a.hostOverruns()) + ", \"firmware_mute_applied\": true, \"firmware_volume_applied\": false}"; }()
     << [&]{ std::string o; if (const char* e = std::getenv("MANTA_RAM_DUMP")) {   // diagnostic: "ADDR+LEN,..." guest RAM bytes in the summary
         std::string spec = e; size_t at = 0; o = ",\n  \"ram_dump\": {";
         while (at < spec.size()) { size_t c = spec.find(',', at); if (c == std::string::npos) c = spec.size(); auto item = spec.substr(at, c - at); at = c + 1;

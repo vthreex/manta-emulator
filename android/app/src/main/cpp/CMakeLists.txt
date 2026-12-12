@@ -19,7 +19,7 @@ endif()
 set(CORE_SOURCES
   src/main.cpp src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp src/peripherals/riu.cpp
   src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp src/snapshot/snapshot.cpp src/profile/sampler.cpp
-  src/ui/frontend_host.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp
+  src/ui/frontend_host.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp
   src/cpu/third_party/emu8051/core.c src/cpu/third_party/emu8051/opcodes.c src/cpu/third_party/emu8051/disasm.c
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp
   native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp native/linux/uclite.cpp native/web/native_window_web.cpp)
