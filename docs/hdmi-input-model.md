@@ -28,7 +28,7 @@ are generated from standard CEA-861 / VESA timings; nothing here is a measuremen
 
 ## Input selection
 The generated timing answers only while the firmware selects the digital input: SC bank 1 reg `0x02` bits 2:0 = 7 (observed HDMI `0x407`/`0x487`,
-AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO SIGNAL.
+AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO SIGNAL. YPbPr and VGA have their own runtime functions (docs/analog-input-model.md).
 
 ## HDMI2 (second connector)
 * Port select, from the original firmware: its source switch writes `0x1F221384` bits 2:0 = **2** when HDMI1 is selected (writer `806013B0`) and **1** when

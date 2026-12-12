@@ -121,6 +121,7 @@ struct Options {
   bool exploratoryVdXramPoweronZero=false; // explicitly unverified initial SRAM contents, not a response/lock override
   uint64_t exploratoryDvbtTimerDivider=0;
   uint64_t exploratoryTspPacketCycles=0; // explicit input cadence; zero retains the unpaced diagnostic pin source
+  std::string exploratoryYpbprSignal, exploratoryVgaSignal;   // EXPLORATORY: run-time ypbpr-signal= / vga-signal= modes, for the summary
   std::string exploratoryHdmiSignal;   // EXPLORATORY: the --exploratory-hdmi-signal mode text, for the summary
   std::string exploratoryHdmi2Signal;  // EXPLORATORY: cable on the HDMI2 connector (--exploratory-hdmi2-signal MODE / "hdmi-signal=2:MODE")
   std::string exploratoryHdmi2Picture; // EXPLORATORY: BMP of the HDMI2 cable (empty = built-in picture)

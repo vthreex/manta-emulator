@@ -42,6 +42,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import android.provider.OpenableColumns
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Input
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
 import dev.vthreex.manta.engine.EmulatorController
 import java.io.File
 import java.io.FileOutputStream
@@ -61,69 +82,202 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * EXPLORATORY signal inputs, the same messages the browser page sends (site/live/worker.js): a generated HDMI signal with a picture, analogue
- * antenna stations, a DVB-T multiplex. They model hardware the emulator does not have; the firmware reacts to them with its own code.
+ * EXPLORATORY signal inputs, the same messages the browser page sends (site/live/worker.js). Two tabs, like the source groups on the TV:
+ * "TV" (ATV antenna stations, DTV multiplex) and "Normal" (the line inputs: HDMI, AV, S-Video, SCART, YPbPr, VGA). They model hardware
+ * the emulator does not have; the firmware reacts to them with its own code. Which inputs have a model lives in [InputWiring].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InputsSheet(onDismiss: () -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(1) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text("Inputs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             PrimaryTabRow(selectedTabIndex = tab) {
-                listOf("HDMI", "Antenna (ATV)", "DTV").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+                listOf("TV" to Icons.Outlined.Tv, "Normal" to Icons.Outlined.Input).forEachIndexed { i, (t, ic) ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }, icon = { Icon(ic, null) })
+                }
             }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
                     Text(
                         "EXPLORATORY: signals from models of hardware the emulator does not have. The firmware's own code detects and shows them.",
                         Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
-                when (tab) { 0 -> Hdmi(); 1 -> Antenna(); else -> Dtv() }
+                if (tab == 0) TvTab() else NormalTab()
             }
         }
     }
 }
 
-private val HDMI_MODES = listOf("1920x1080@60", "1920x1080@50", "1920x1080@30", "1920x1080@25", "1920x1080@24", "1920x1080i@60", "1920x1080i@50",
-    "1280x720@60", "1280x720@50", "1360x768@60", "1024x768@60", "800x600@60", "720x576@50", "720x480@60", "640x480@60")
-
-private object InputState { var hdmiPicture: String? = null; var hdmiPlugged = false }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Hdmi() {
-    val ctx = LocalContext.current
-    var mode by rememberSaveable { mutableStateOf(HDMI_MODES[0]) }
-    var open by remember { mutableStateOf(false) }
-    var picture by remember { mutableStateOf(InputState.hdmiPicture) }
-    var plugged by remember { mutableStateOf(InputState.hdmiPlugged) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) runCatching { writeBmp(ctx, uri, File(EmulatorController.root, "data/input.bmp")) }
-            .onSuccess { picture = it; InputState.hdmiPicture = it }
-    }
-    Text("SOURCE › HDMI1 (or the button), then plug in. The firmware detects the mode itself.", style = MaterialTheme.typography.bodyMedium)
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
-        OutlinedTextField(mode, {}, readOnly = true, label = { Text("Mode") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
-        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            HDMI_MODES.forEach { m -> DropdownMenuItem(text = { Text(m) }, onClick = { mode = m; open = false }) }
+private fun TvTab() {
+    var which by rememberSaveable { mutableStateOf(0) }
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        Source.TV.forEachIndexed { i, s ->
+            SegmentedButton(selected = which == i, onClick = { which = i }, shape = SegmentedButtonDefaults.itemShape(i, Source.TV.size),
+                icon = { SegmentedButtonDefaults.Icon(which == i) }) { Text(s.label) }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Picture…") }
-        Text(picture ?: "Built-in landscape", style = MaterialTheme.typography.bodySmall)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { EmulatorController.key("raw=0xf7") }) { Text("Switch to HDMI1") }
-        Button(onClick = {
-            EmulatorController.key(if (picture != null) "input-picture=data/input.bmp" else "input-picture=")
-            EmulatorController.key("hdmi-signal=$mode"); plugged = true; InputState.hdmiPlugged = true
-        }) { Text(if (plugged) "Replug" else "Plug in") }
-        OutlinedButton(onClick = { EmulatorController.key("hdmi-signal=off"); plugged = false; InputState.hdmiPlugged = false }, enabled = plugged) { Text("Unplug") }
+    val src = Source.TV[which]
+    SwitchRow(src)
+    if (src == Source.ATV) Antenna() else Dtv()
+    if (src == Source.ATV) {
+        HorizontalDivider()
+        SoundRow(src)
     }
 }
+
+@Composable
+private fun NormalTab() {
+    var open by rememberSaveable { mutableStateOf<String?>(Source.HDMI1.name) }
+    Text("Plug a signal into any input, then switch the TV to it. Greyed-out inputs have no signal model yet: switching still works, " +
+        "the TV just shows NO SIGNAL there.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Source.NORMAL.forEach { s -> SourceCard(s, open == s.name) { open = if (open == s.name) null else s.name } }
+}
+
+@Composable
+private fun SourceCard(src: Source, expanded: Boolean, onToggle: () -> Unit) {
+    val wire = InputWiring.signal[src]
+    val plugged = NormalInputState.plugged[src] == true
+    val content = if (wire == null) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        ListItem(
+            headlineContent = { Text(src.label, color = content) },
+            supportingContent = { Text(src.kind) },
+            leadingContent = { Icon(src.icon, null, tint = if (plugged) MaterialTheme.colorScheme.primary else content) },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusBadge(wire != null, plugged)
+                    Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (expanded) "Collapse" else "Expand")
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable(onClick = onToggle),
+        )
+        AnimatedVisibility(expanded) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SourceDetails(src, wire)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusBadge(modelled: Boolean, plugged: Boolean) {
+    val (text, bg, fg) = when {
+        !modelled -> Triple("Not built yet", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+        plugged -> Triple("Plugged in", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+        else -> Triple("Unplugged", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+    }
+    Surface(color = bg, contentColor = fg, shape = MaterialTheme.shapes.small) {
+        Text(text, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SourceDetails(src: Source, wire: SignalWire?) {
+    val ctx = LocalContext.current
+    val st = NormalInputState
+    val plugged = st.plugged[src] == true
+    val modes = wire?.modes.orEmpty()
+    val mode = st.modes[src]?.takeIf { it in modes } ?: modes.firstOrNull() ?: ""
+    var menu by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) runCatching { writeBmp(ctx, uri, File(EmulatorController.root, src.picturePath)) }.onSuccess { st.pictures[src] = it }
+    }
+    val plug = { wire?.plug?.invoke(mode, if (st.pictures[src] != null) src.picturePath else null)?.forEach(EmulatorController::key) }
+
+    if (wire == null) {
+        Text("No signal model for ${src.label} yet. The controls unlock when it lands.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (modes.isNotEmpty()) {
+        ExposedDropdownMenuBox(expanded = menu, onExpandedChange = { menu = it }) {
+            OutlinedTextField(mode, {}, readOnly = true, label = { Text("Mode") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(menu) },
+                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
+            ExposedDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                modes.forEach { m -> DropdownMenuItem(text = { Text(m) }, onClick = { st.modes[src] = m; menu = false }) }
+            }
+        }
+    }
+    if (wire == null || wire.picture) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = wire != null) {
+                Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Picture…")
+            }
+            val name = st.pictures[src]
+            if (name != null) AssistChip(onClick = { st.pictures.remove(src) }, label = { Text(name) },
+                trailingIcon = { Icon(Icons.Outlined.Close, "Use the built-in picture", Modifier.size(16.dp)) })
+            else Text("Built-in picture", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    SoundRow(src)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { plug(); st.sounds[src]?.let { (_, p) -> InputWiring.sound[src]?.plug?.invoke(p)?.forEach(EmulatorController::key) }; st.plugged[src] = true },
+            enabled = wire != null) { Text(if (plugged) "Replug" else "Plug in") }
+        OutlinedButton(onClick = {
+            wire?.unplug?.forEach(EmulatorController::key); InputWiring.sound[src]?.unplug?.forEach(EmulatorController::key); st.plugged[src] = false
+        }, enabled = wire != null && plugged) { Text("Unplug") }
+    }
+    SwitchRow(src)
+}
+
+/** "Switch to X" plus the route it takes (direct key, or the TV's own source list). */
+@Composable
+private fun SwitchRow(src: Source) {
+    val busy = SourceSwitcher.busy
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalButton(onClick = { SourceSwitcher.switchTo(src) }, enabled = busy == null) {
+            Icon(Icons.Outlined.Input, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            Text(if (busy == src) "Switching…" else "Switch to ${src.label}")
+        }
+        Text(SourceSwitcher.route(src), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f))
+    }
+}
+
+/** Sound file for a source. Disabled until that source has a sound model in [InputWiring.sound]. */
+@Composable
+private fun SoundRow(src: Source) {
+    val ctx = LocalContext.current
+    val wire = InputWiring.sound[src]
+    val chosen = NormalInputState.sounds[src]
+    var err by remember { mutableStateOf("") }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val name = displayName(ctx, uri)
+            val ext = name.substringAfterLast('.', "bin").lowercase().filter { it.isLetterOrDigit() }.take(5).ifEmpty { "bin" }
+            val path = src.soundPath(ext)
+            ctx.contentResolver.openInputStream(uri)!!.use { i -> FileOutputStream(File(EmulatorController.root, path).also { it.parentFile?.mkdirs() }).use { i.copyTo(it) } }
+            NormalInputState.sounds[src] = name to path
+            wire?.plug?.invoke(path)?.forEach(EmulatorController::key)
+        }.onFailure { err = "Could not read the file: ${it.message}" }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { pick.launch(arrayOf("audio/*")) }, enabled = wire != null) {
+            Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Sound…")
+        }
+        when {
+            wire == null -> Text("Sound: not built yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            chosen != null -> AssistChip(onClick = {
+                NormalInputState.sounds.remove(src); wire.unplug.forEach(EmulatorController::key)
+            }, label = { Text(chosen.first) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove the sound", Modifier.size(16.dp)) })
+            else -> TextButton(onClick = {
+                NormalInputState.sounds[src] = "1 kHz tone" to "tone"; wire.plug("tone").forEach(EmulatorController::key)
+            }) { Text("Test tone") }
+        }
+    }
+    if (err.isNotEmpty()) Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
+private fun displayName(ctx: Context, uri: Uri): String =
+    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    } ?: uri.lastPathSegment ?: "sound"
 
 private data class Station(val mhz: String, val level: Float, val title: String)
 private object AntennaState { val stations = mutableStateListOf(Station("55.25", 1f, "")) }
