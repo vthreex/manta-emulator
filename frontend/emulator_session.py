@@ -123,7 +123,7 @@ def binary_capabilities(exe_path):
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
-            '--exploratory-source-sound',
+            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -459,6 +459,9 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
     # Only append optional exploratory flags that the target binary actually supports
     if '--exploratory-ge-line' in caps and '--exploratory-ge-line' not in args:
         args.append('--exploratory-ge-line')
+    # HYPOTHESIS B5 (EXPLORATORY): Factory Setting opened from the Input Source window (SOURCE 2 5 8 0) copies rows past the pitch.
+    if '--exploratory-ge-pitch-wrap' in caps and '--exploratory-ge-blend-copy' in args and '--exploratory-ge-pitch-wrap' not in args:
+        args.append('--exploratory-ge-pitch-wrap')
     if '--exploratory-bdma-crc-miu' in caps and '--exploratory-bdma-crc-miu' not in args:
         args.append('--exploratory-bdma-crc-miu')
     if '--exploratory-bdma-mem-copy' in caps and '--exploratory-bdma-mem-copy' not in args:

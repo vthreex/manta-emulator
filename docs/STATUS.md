@@ -19,7 +19,7 @@ Older status pages and session logs live in [history/](history/).
 |---|---|---|---|
 | Boot from reset vector to NO SIGNAL screen | works | real | Recompiled native engine: desktop ~50 s, web ~90 s ([native-cold-boot](native-cold-boot.md)) |
 | Save states | works | real | Load in ~1 s; full-machine, checksummed ([save-state](save-state.md)) |
-| Menus, source list, INFO, factory/hotel/lock menus | works | real | Drawn by the firmware's own ZUI through emulated GE/GOP |
+| Menus, source list, INFO, factory/hotel/lock menus | works | real | Drawn by the firmware's own ZUI through emulated GE/GOP. Factory Setting also opens from the Input Source window with SOURCE 2 5 8 0 (2026-12-12; needs the EXPLORATORY `--exploratory-ge-pitch-wrap`, before that it stopped the emulator, see [factory-menu](factory-menu.md)) |
 | Remote | works | real IR path | Proven keys: [ir-key-semantics](ir-key-semantics.md). Unproven: VOL, INDEX, ZOOM, REVEAL, HOLD, RADIO, L/R, REPEAT |
 | USB pendrive: media player browsing, SW update to "Success." | works | real driver, exploratory USB device | [usb-pendrive](usb-pendrive.md). Photo (JPEG) and video playback: missing |
 | HDMI input (still picture) | works | exploratory signal | Firmware detects/names the mode and unmutes; picture passes through firmware colour matrix ([hdmi-input-model](hdmi-input-model.md)) |

@@ -661,6 +661,8 @@ public:
   std::string copyRefusal_;
   bool exploratoryGeCopySnapshot=false;   // HYPOTHESIS B4: overlapping blend copies read all source rows before writing
   bool exploratoryGeHeight5Full=false;   // HYPOTHESIS B3': copies read/write every destination row despite register 6F = height-5
+  bool exploratoryGePitchWrap=false;   // HYPOTHESIS B5 (not serialized: re-applied from the options after a restore): blend-copy rows past the pitch wrap linearly
+  uint64_t geBlendCopyPitchWraps=0;
   uint64_t geBlendCopies=0,geBlendCopyPixels=0;
   std::vector<std::string> geBlendCopyLog;   // one JSON object per retired exploratory copy (bounded)
   uint64_t geI2Glyphs=0,geI2GlyphPixels=0;

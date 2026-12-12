@@ -47,7 +47,9 @@ if [ ! -f "$src/qemu/target/mips/unicorn.c" ]; then
 fi
 if ! grep -q UC_MIPS_MANTA_IRQ_API "$src/include/unicorn/mips.h"; then
   say "applying the Manta interrupt-line extension"
-  ( cd "$src" && patch -p1 < "$repo/third_party/unicorn-manta-irq.patch" )
+  # The archive ships some of these files with CRLF endings and the patch is LF: normalise them first or every hunk fails.
+  ( cd "$src" && sed -i 's/\r$//' include/unicorn/mips.h qemu/target/mips/unicorn.c qemu/include/tcg/tcg.h &&
+    patch -p1 < "$repo/third_party/unicorn-manta-irq.patch" )
 fi
 
 # 2. Unicorn, static, MIPS only. UNICORN_LEGACY_STATIC_ARCHIVE keeps it as one libunicorn.a.

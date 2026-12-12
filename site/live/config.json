@@ -140,6 +140,7 @@
   "--exploratory-pm-ir-rpt-latch",
   "--exploratory-ge-nearest-stretch",
   "--exploratory-ge-copy-snapshot",
+  "--exploratory-ge-pitch-wrap",
   "--diagnostic-riu-zero-unknown-reads",
   "--exploratory-avd-no-hsync",
   "--diagnostic-htotal-branch-join",
