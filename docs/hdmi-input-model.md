@@ -28,7 +28,7 @@ are generated from standard CEA-861 / VESA timings; nothing here is a measuremen
 
 ## Input selection
 The generated timing answers only while the firmware selects the digital input: SC bank 1 reg `0x02` bits 2:0 = 7 (observed HDMI `0x407`/`0x487`,
-AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO SIGNAL.
+AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO SIGNAL. YPbPr and VGA have their own runtime functions (docs/analog-input-model.md).
 
 ## Picture (`--exploratory-input-picture FILE.bmp`, default: a built-in generated landscape with a colour-bar strip)
 Once the firmware detects the signal it programs the pipeline itself (bank-resolved write log, HDMI1 1080p60 vs no signal): capture window bank 1 regs

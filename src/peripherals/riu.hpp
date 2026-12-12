@@ -696,19 +696,47 @@ public:
   // main window (SC bank 1). Layout from the original gatherer 805F2EA0: reg 0x1E high byte (5E79) bit0/bit1 sync polarity, bit3 interlace;
   // reg 0x1F (5E7C) & 0x1FFF = V total; reg 0x20 (5E80) & 0x3FFF = H period in crystal clocks. The values are generated, not measured hardware.
   // regs 0x12..0x15 (5E48/4C/50/54, 12 bit, gatherer 805F2FE0): V start, H start, V end, H end of the detected active window (width = Hend-Hstart+1).
-  struct InputTiming { bool on = false; uint16_t hperiod = 0, vtotal = 0; uint8_t sync = 0; bool window = false; uint16_t vstart = 0, hstart = 0, vend = 0, hend = 0; };
+  struct InputTiming { bool on = false; uint16_t htotal = 0; uint16_t hperiod = 0, vtotal = 0; uint8_t sync = 0; bool window = false; uint16_t vstart = 0, hstart = 0, vend = 0, hend = 0; };
   InputTiming inputTiming;
   // EXPLORATORY DTV: the decoder output (MVOP) reaches the scaler on input 4 (bank 1 reg 0x02 = 0x584 on DTV); while a user multiplex is
   // locked the mode detector sees the stream's 576p50 timing (set by the machine from the mode table). Without it the firmware computes a
   // 10x10 capture window and keeps the NO SIGNAL placeholder.
   InputTiming dtvTiming;
-  bool inputTimingActive() const { return inputTiming.on || (dtvTiming.on && dtvLockedMux() >= 0); }
+  // EXPLORATORY analog component inputs (docs/analog-input-model.md): YPbPr and VGA reach the scaler through the analog ADC, bank 1 reg 0x02
+  // bits 2:0 = 0 (observed YPbPr 0x4F0, VGA 0x80). The firmware separates them with ADC mux reg 1F204A04 (observed YPbPr 0x6000, VGA 0x4000;
+  // meaning inferred from the write-log diff, not documented). Each timing answers only while its own connector is selected. Generated, not measured.
+  InputTiming ypbprTiming, vgaTiming;
+  std::optional<uint16_t> adcInputMux() const { return knownReg16(0x1f204a04); }
+  // ADC PLL divider (1F204C00): the firmware writes samples per line - 3 (observed 0x895 for 1080p60's 2200, 0x66F for 720p60's 1650, 0x6BD for
+  // 576p50's 864 x 2: SD component is sampled at twice the pixel rate). Meaning inferred from those values; used to scale the capture window.
+  std::optional<uint16_t> adcSamplesPerLine() const { auto v = knownReg16(0x1f204c00); if (!v) return {}; return uint16_t(*v + 3); }
+  std::optional<uint16_t> knownReg16(uint32_t a) const {
+    const RiuByte* l = bytes_.findPtr(a); const RiuByte* h = bytes_.findPtr(a + 1);
+    if (!l || !h || l->known != 255 || h->known != 255) return {};
+    return uint16_t(l->value | (h->value << 8));
+  }
+  const InputTiming* analogTimingSelected() const {
+    if (!ypbprTiming.on && !vgaTiming.on) return nullptr;
+    auto mux = adcInputMux(); if (!mux) return nullptr;
+    if ((*mux & 0xf000) == 0x6000 && ypbprTiming.on) return &ypbprTiming;
+    if ((*mux & 0xf000) == 0x4000 && vgaTiming.on) return &vgaTiming;
+    return nullptr;
+  }
+  // the generated external signal (HDMI / YPbPr / VGA) the firmware's input selection reaches now; HDMI while plugged and no analog input is selected
+  // (keeps the HDMI presenter behaviour of earlier runs)
+  const InputTiming* externalInputTiming() const {
+    auto sel = scByte(1, 0x08);
+    if ((sel.known & 7) == 7 && (sel.value & 7) == 0) if (auto* a = analogTimingSelected()) return a;
+    return inputTiming.on ? &inputTiming : nullptr;
+  }
+  bool inputTimingActive() const { return inputTiming.on || ypbprTiming.on || vgaTiming.on || (dtvTiming.on && dtvLockedMux() >= 0); }
   std::optional<uint8_t> inputTimingByte(uint32_t a) const {
     if (!inputTimingActive() || scBank() != 1u) return {};
     // only while the firmware selects the digital (HDMI/DVI) input: bank 1 reg 0x02 bits 2:0 = 7 (observed: HDMI 0x407/0x487, AV 0x584, YPbPr 0x4F0, VGA 0x80)
     const InputTiming* tp = nullptr;
     { auto sel = scByte(1, 0x08); if (!(sel.known & 7)) return {};
-      if ((sel.value & 7) == 7 && inputTiming.on) tp = &inputTiming; else if ((sel.value & 7) == 4 && dtvTiming.on && dtvLockedMux() >= 0) tp = &dtvTiming; else return {}; }
+      if ((sel.value & 7) == 7 && inputTiming.on) tp = &inputTiming; else if ((sel.value & 7) == 4 && dtvTiming.on && dtvLockedMux() >= 0) tp = &dtvTiming;
+      else if ((sel.value & 7) == 0 && (tp = analogTimingSelected())) {} else return {}; }
     const InputTiming& inputTiming = *tp;
     switch (a) {
     case 0x1f205e79: return inputTiming.sync;
