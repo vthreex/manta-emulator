@@ -1,0 +1,32 @@
+# Key script used to make firmware/manta-lcd4214-preset.bin (android/tools/host_run.cpp format: "<M instructions> key|shot|flash|end").
+# Cold boot of the stock image (host_run ... --cold --max-instructions 60000000000) with the EXPLORATORY ATV station at 55.25 MHz and the
+# profile's EXPLORATORY DVB-T multiplex (682 MHz). Everything below is the stock firmware's own menus; see docs/firmware-preset.md.
+1300 key atv-stations=55.25
+# SOURCE list (cold boot starts on SCART): UP x4 -> ATV, OK
+1300 key SOURCE
+1320 key UP
+1335 key UP
+1350 key UP
+1365 key UP
+1380 key OK
+# MENU (Channel page) -> Auto Tuning -> country grid (Poland, the stock default) -> OK: DTV + ATV scan (TV 1, DTV 2 programmes)
+1500 key MENU_OPEN
+1530 key OK
+1560 key DOWN
+1575 key OK
+# the scan ends on DTV around 13 G; go back to ATV so the set starts there
+13500 key SOURCE
+13530 key DOWN
+13545 key OK
+# MENU -> Option page -> Blue Screen -> OK (On -> Off), EXIT
+13800 key MENU_OPEN
+13830 key RIGHT
+13850 key RIGHT
+13870 key RIGHT
+13890 key DOWN
+13905 key DOWN
+13920 key OK
+13960 key EXIT
+# the firmware has written its database by now
+14600 flash preset.nvram
+14601 end

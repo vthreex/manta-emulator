@@ -35,6 +35,7 @@ Older status pages and session logs live in [history/](history/).
 | Sound: USB | missing | audio DSP not emulated | For free DTV channels the model answers "audio decoding" so firmware does not show NO SIGNAL |
 | AV1 / AV2 / S-Video / SCART inputs (still picture) | works | exploratory signal (`line-signal=`) | Connector chosen from the firmware's own mux writes; NO SIGNAL drops, picture shows, MENU works ([line-input-model](line-input-model.md)) |
 | POWER / standby | partly | real firmware standby path; wake-up not modelled | Native/browser engine (2026-12-12): POWER from DTV used to freeze the recompiled engine (the firmware's standby poll loop sits inside one recompiled block, which never handed control back, so no interrupts, budget or frames). Generated loops now yield at back edges; POWER enters the firmware's standby path (blue screen, DTV decode stops, which is why it then runs much faster). A second POWER does not wake the set: the PM51 standby/resume handshake is not modelled |
+| Preset image (`firmware/manta-lcd4214-preset.bin`) | works | real firmware-written database | Stock code + the database the firmware saved after its own Auto Tuning and Blue Screen Off: cold boot lands on ATV 55.25 MHz with picture, no scan; no antenna -> black NO SIGNAL ([firmware-preset](firmware-preset.md), 2026-12-12). Original-image snapshots do not load with it |
 | REC / timeshift | missing | not tried | |
 | GE stretch filter, alpha, dither | partly | exploratory | Pixels not verified against a real set |
 

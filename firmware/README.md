@@ -11,13 +11,18 @@ The firmware is **not** covered by this repository's licence. The copyright in i
 its owners (the TV's maker and the vendors of the code inside it). If you are a rights holder
 and want it removed, open an issue and it will be taken down.
 
+## Preset image: `manta-lcd4214-preset.bin`
+The same stock firmware with a different saved settings/channel database only (ATV programme 1 at 55.25 MHz and the example DTV
+programmes already tuned, Blue Screen Off), written by the stock firmware itself in the emulator. SHA-256
+`fd626f93415578bb47015791973a62b82d26db30029ce9c651cabe525a6d7db3`. Not the original dump: see `docs/firmware-preset.md`.
+
 Other firmware images (other boards' dumps) are not included: supply your own and see `docs/other-board-bringup.md`.
 
 ## Where these images ship
 Besides this folder, the images in it are distributed inside: the Windows installer `MantaEmulator-Setup-v<version>.exe`
-(`<install folder>\firmware\`, plus the LCD4214 live save state and `manta_native_full.exe`, which is this firmware statically
-recompiled), the Android APK (recompiled firmware + live save state) and the GitHub Pages live build (`site/live/`).
-The same rights notice applies to all of them; on a takedown request they are removed from releases too.
+(`<install folder>\firmware\`, with the preset image as the default LCD4214 image `<install folder>\work\firmware-original.bin`, and
+`manta_native_full.exe`, which is this firmware statically recompiled), the Android APK (recompiled firmware + live save state) and the
+GitHub Pages live build (`site/live/`). The same rights notice applies to all of them; on a takedown request they are removed from releases too.
 
 ## Sunplus SPHE8600 images (Cultraview CV9202 boards)
 Used by `tools/sunplus_run.cpp` and documented in `docs/sunplus-sphe8600-architecture.md`. Same rights notice as above.

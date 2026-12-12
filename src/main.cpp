@@ -728,6 +728,8 @@ static int appMain(const std::vector<std::string> &args) {
     }
     auto flash = unverifiedFirmware ? manta::Flash::loadUnverified(firmware) : manta::Flash::loadOriginal(firmware);
     if (unverifiedFirmware) std::cerr << "EXPLORATORY: --unverified-firmware: image " << firmware.string() << " is not the verified stock image; the board model, register hypotheses and snapshots belong to the stock image, unknown hardware stops the run (strict mode)" << std::endl;
+    if (!unverifiedFirmware && flash.stockCode() && flash.stockDigest() != "471e1f1c284e3c0fc9af68be0d8a79d0d635e0a1cca31066cd1e6df91e406d83")
+      std::cerr << "firmware: stock code with its own settings database (" << flash.stockDigest().substr(0, 12) << "): only the firmware's channel/settings area differs from the stock image" << std::endl;
     if (!nvram.empty() && std::filesystem::exists(nvram))
       flash.loadOverlay(nvram);
     // SPI programming is not connected yet. No pretend guest settings are

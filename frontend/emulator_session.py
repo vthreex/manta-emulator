@@ -87,6 +87,22 @@ def original_code_sha():
     return ORIGINAL_CODE_SHA256
 
 
+def settings_image_of_original(path):
+    """True for a settings image of the stock LCD4214 firmware (e.g. firmware/manta-lcd4214-preset.bin): every byte below the firmware's own
+    settings/channel database (0x7C0000) and the 16-byte trailer equal the stock image. The emulator accepts it as stock code (src/storage/flash.cpp)."""
+    try:
+        if Path(path).stat().st_size != 0x800010:
+            return False
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            h.update(f.read(0x7C0000))
+            f.seek(0x800000)
+            h.update(f.read())
+        return h.hexdigest() == '9bd7463a8d062014ab07591b1e4f8278ad82c68430601106afdba6147c86e838'
+    except OSError:
+        return False
+
+
 def code_matches_original(path):
     """True when the executable code region (0x0..0x161258) matches the verified stock image (e.g. custom boot-logo Manta firmware)."""
     try:
@@ -485,7 +501,7 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
     fw = st.firmware or default_firmware()
     args = ['--firmware', fw] + args
     try:
-        if sha256_file(fw) != original_sha():
+        if sha256_file(fw) != original_sha() and not settings_image_of_original(fw):
             args.append('--unverified-firmware')
             bp_mode = st.bringup_profile or ('blaupunkt' if st.board == 'blaupunkt' else 'manta')
             if bp_mode == 'manta':
