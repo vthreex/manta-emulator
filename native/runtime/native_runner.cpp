@@ -404,10 +404,14 @@ int nativeRun(Msd309Machine& machine) {
 }
 
 #ifdef MANTA_WEB
-// Browser build (Emscripten, no threads): the page's frame loop calls manta_step() for a slice of guest instructions, pushes remote functions with
+// Browser build (and the Android app, which embeds it the same way) (Emscripten, no threads): the page's frame loop calls manta_step() for a slice of guest instructions, pushes remote functions with
 // manta_key() and reads the latest published GOP preview frame (composed like the Linux presenter: guest pixels, else the video-plane colour, else
 // black, padded to the whole panel) with manta_frame_*. Same machine, same recompiled firmware, same options as the desktop build.
+#ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
+#else   // Android app (android/, -DMANTA_ANDROID): the same step-wise session, called from JNI (android/app/src/main/cpp/manta_jni.cpp)
+#define EMSCRIPTEN_KEEPALIVE __attribute__((used, visibility("default")))
+#endif
 #include <memory>
 namespace {
 struct WebSession {
@@ -437,6 +441,13 @@ EMSCRIPTEN_KEEPALIVE int manta_step(double n) {
     web->a.finish(web->pc, web->c.fatal);
   }
   return web->done ? 1 : 0;
+}
+// Ends the session as a stop would (the run summary, --summary file and diagnostics are written). Host checks and diagnostics only.
+EMSCRIPTEN_KEEPALIVE void manta_finish() {
+  if (!web || web->done) return;
+  web->done = true;
+  web->bus.sync(web->c, web->pc);
+  web->a.finish(web->pc, web->c.fatal);
 }
 EMSCRIPTEN_KEEPALIVE double manta_dispatches() { return web ? double(web->a.dispatches) : 0.0; }
 // Remote function name as used by the desktop build ("MENU", "UP", "DIGIT_8", "raw=0x15", ...).

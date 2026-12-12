@@ -41,6 +41,9 @@ Rebuilt 2026-12-11 from current master (fast-MMIO, fast poll-loop runtime) with 
 
 Rebuilt 2026-12-12 (DTV speed): same node test, steady DTV playback ~19.5 -> ~26 M/s (real time needs ~19 M/s for 25 fps), NO SIGNAL idle unchanged (~37-40 M/s); native DTV ~18% faster with identical decoded output. Changes are host-side only: TSP filter-table bytes live in a dense page instead of an ordered map, unchanged GOP OSD layers are not recomposed for every video picture (checked bit-identical over 255 composes / 100 video frames), and the DTV picture is scaled with per-row/column tables (same arithmetic). Generated runs now yield at loop back edges (fixes the POWER freeze, see the POWER row); the wasm grew 38.1 -> 40.5 MB from that check.
 
+### Android app (`android/`)
+Added 2026-12-12 ([android-app](android-app.md)): the browser build's step-wise session compiled natively for arm64 with the NDK (`libmanta.so`, same sources and live profile, `-DMANTA_WEB -DMANTA_ANDROID`), Material 3 UI with the evidence-labelled remote, EXPLORATORY HDMI/ATV/DTV inputs, DTV sound, optional ADB/root clock tweaks. **unverified on a phone**: the APK builds, and the same embedding built for the host resumes the live save state (~54 M/s, MENU opens the firmware's Picture menu) and cold-boots to NO SIGNAL in 1.2 G instructions (~115 M/s on the build machine). No ARM device was available in that session.
+
 ### Blaupunkt TP.MSD309.BP85 (OKbin)
 An exploratory board preset exists in `frontend/emulator_session.py` (`work/checkpoints/okbin-nosignal.snap`, ADC keypad + IR SOURCE). Uncommitted changes in `src/`, `frontend/`, `configs/input/okbin-ir-keymap.tsv`, and `evidence/blaupunkt/` exist in the working tree from parallel work and were **not verified** in this session.
 

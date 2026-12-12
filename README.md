@@ -37,6 +37,7 @@ Sunplus boot logos (recovered from the flash images), the 632-bitmap OSD atlas a
 ## Quick start
 
 - **Browser:** open the showcase page, choose **Live firmware**, press Start.
+- **Android:** the app in `android/` (Material 3, arm64, no root needed): the same recompiled firmware and live profile as the browser, as native code. Build with `cd android && ./gradlew assembleRelease`, or take the APK artifact of the *Android app* workflow. See [docs/android-app.md](docs/android-app.md).
 - **Desktop GUI:** `python frontend/manta_control.py` (Qt control centre: remote, inputs, machine settings, live preview). See [docs/frontend.md](docs/frontend.md).
 - **Command line** (native engine from a save state, headless):
 
@@ -61,7 +62,7 @@ The Python regression drivers in `tests/` need the original firmware image. No C
 
 ## Layout
 
-`src/` emulator core | `native/` recompiled-engine runtime | `frontend/` Qt control centre | `tools/` analysis and test drivers | `docs/` findings and register maps | `evidence/` validation logs and captured frames | `configs/` policies and key maps | `firmware/` test images | `site/` GitHub Pages showcase
+`src/` emulator core | `native/` recompiled-engine runtime | `frontend/` Qt control centre | `tools/` analysis and test drivers | `docs/` findings and register maps | `evidence/` validation logs and captured frames | `configs/` policies and key maps | `firmware/` test images | `site/` GitHub Pages showcase | `android/` Android app
 
 ## Authorship and credits
 
