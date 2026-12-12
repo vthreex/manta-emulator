@@ -64,6 +64,10 @@ val HDMI_MODES = listOf("1920x1080@60", "1920x1080@50", "1920x1080@30", "1920x10
  * still works, because the firmware switches on its own and shows NO SIGNAL. Add an entry here when a model lands; nothing else needs to change.
  * ATV and DTV signals are driven by their own panels (station list, multiplex), so only their sound can appear in [sound].
  */
+private fun lineWire(conn: String) = SignalWire(emptyList(), picture = true,
+    plug = { _, pic -> listOf(if (pic != null) "line-signal=$conn=$pic" else "line-signal=$conn") },
+    unplug = listOf("line-signal=$conn=off"))
+
 object InputWiring {
     val signal: Map<Source, SignalWire> = mapOf(
         // docs/hdmi-input-model.md: generated timing on HDMI port 0 + optional picture (input-picture= empty = built-in landscape).
@@ -74,6 +78,11 @@ object InputWiring {
         Source.HDMI2 to SignalWire(HDMI_MODES, picture = true,
             plug = { mode, pic -> listOf("input-picture=2:" + (pic ?: ""), "hdmi-signal=2:$mode") },
             unplug = listOf("hdmi-signal=2:off")),
+        // PR #9: CVBS / Y/C line inputs (PAL only, no mode). Several can be plugged; only the selected one shows.
+        Source.AV1 to lineWire("av1"),
+        Source.AV2 to lineWire("av2"),
+        Source.SVIDEO to lineWire("svideo"),
+        Source.SCART to lineWire("scart"),
         // PR #8: analog ADC path. Same mode list as HDMI. Each cable only shows while its own connector is selected.
         Source.YPBPR to SignalWire(HDMI_MODES, picture = true,
             plug = { mode, pic -> listOf("input-picture=" + (pic ?: ""), "ypbpr-signal=$mode") },
