@@ -103,7 +103,17 @@ SOUND_SOURCES = [
 ]
 
 # Direct source keys of the remote (configs/input/ir-keymap.tsv); other sources are reached through the firmware's SOURCE list.
-SOURCE_KEYS = [('HDMI 1', 'SOURCE_HDMI1'), ('AV 1', 'SOURCE_AV1'), ('S-Video', 'SOURCE_SVIDEO'), ('YPbPr', 'SOURCE_YPBPR'), ('VGA', 'SOURCE_VGA')]
+# The firmware's Input Source list in order (docs/source-switching.md), with the remote's direct source key where one exists (raw IR byte).
+# Sources without one are reached like the Android app does it (ui/InputSources.kt SourceSwitcher): the nearest direct-key source, then
+# SOURCE, UP/DOWN to the target and OK. Delays are in guest dispatches (the list hides itself ~100 M dispatches after a key) and are turned
+# into wall time with the measured emulation speed.
+SOURCES = [   # (label, list index, direct raw key or None)
+    ('DTV', 0, None), ('ATV', 1, None), ('AV 1', 2, 0x4E), ('AV 2', 3, None), ('S-Video', 4, 0xF3), ('SCART', 5, None),
+    ('YPbPr', 6, 0xEF), ('HDMI 1', 7, 0xF7), ('HDMI 2', 8, None), ('VGA', 9, 0xF5),
+]
+SRC_ANCHORS = [s for s in SOURCES if s[0] in ('AV 1', 'S-Video', 'HDMI 1')]
+IR_SOURCE, IR_UP, IR_DOWN, IR_OK = 0x41, 0x0B, 0x0E, 0x0D
+SWITCH_SETTLE, SWITCH_LIST_OPEN, SWITCH_STEP = 20e6, 15e6, 4e6
 
 
 class Display(_DisplayBase):
@@ -485,17 +495,22 @@ class MainWindow(QMainWindow):
         prev.body.addWidget(self.preview)
         right.addWidget(prev)
 
-        src = Card('Switch source', 'Direct source keys of the remote. Other sources: open the TV\'s source list.', icon_name='input')
+        src = Card('Switch source', 'Plug a signal in first, then switch: the TV shows NO SIGNAL (blue) on a source with nothing plugged.',
+                   icon_name='input')
         grid = QGridLayout()
         grid.setSpacing(8)
-        for i, (text, fn) in enumerate(SOURCE_KEYS):
-            b = button(text, 'chip')
-            b.clicked.connect(lambda _=False, f=fn: self.remote_key(f))
+        self.source_buttons = []
+        for i, (text, idx, raw) in enumerate(SOURCES):
+            b = button(text, 'chip', tip=self._source_route(text, idx, raw))
+            b.clicked.connect(lambda _=False, t=text, n=idx, r=raw: self.switch_source(t, n, r))
             grid.addWidget(b, i // 3, i % 3)
+            self.source_buttons.append(b)
         b = button('Source list', '', 'input', 'Press SOURCE: the firmware\'s own input list')
         b.clicked.connect(lambda: self.remote_key('SOURCE'))
-        grid.addWidget(b, 2, 0, 1, 3)
+        grid.addWidget(b, 4, 0, 1, 3)
         src.body.addLayout(grid)
+        self.lbl_switch = label('', 'supporting', wrap=True)
+        src.body.addWidget(self.lbl_switch)
         right.addWidget(src)
         right.addStretch(1)
         wrap = QWidget()
@@ -1249,7 +1264,49 @@ class MainWindow(QMainWindow):
         for i in range(len(self.PAGES)):
             act('Page %d' % (i + 1), lambda _=False, n=i: self.rail.set_current(n), 'Ctrl+%d' % (i + 1))
 
+    @staticmethod
+    def _source_route(text, idx, raw):
+        if raw is not None:
+            return 'Direct source key (raw 0x%02X)' % raw
+        a = min(SRC_ANCHORS, key=lambda s: abs(s[1] - idx))
+        steps = idx - a[1]
+        return '%s key, then SOURCE › %s ×%d › OK' % (a[0], 'DOWN' if steps > 0 else 'UP', abs(steps))
+
+    def switch_source(self, text, idx, raw):
+        """Switch the TV to a source the way a person would (see SOURCES). Only remote keys are sent; the firmware does the switching."""
+        if not self.session.running():
+            self.lbl_switch.setText('Start the TV first.')
+            return
+        if raw is not None:
+            self.session.send_raw(raw)
+            self.lbl_switch.setText('%s: direct source key sent.' % text)
+            return
+        if getattr(self, '_switching', False):
+            return
+        a = min(SRC_ANCHORS, key=lambda s: abs(s[1] - idx))
+        steps = idx - a[1]
+        keys = [(0, a[2]), (SWITCH_SETTLE, IR_SOURCE)]
+        keys += [((SWITCH_LIST_OPEN if i == 0 else SWITCH_STEP), IR_DOWN if steps > 0 else IR_UP) for i in range(abs(steps))]
+        keys.append((SWITCH_STEP, IR_OK))
+        mips = max(1.0, getattr(self, '_last_speed', 0.0) or 20.0)     # M dispatches per second, measured
+        self._switching = True
+        for b in self.source_buttons:
+            b.setEnabled(False)
+        self.lbl_switch.setText('Switching to %s… (%s)' % (text, self._source_route(text, idx, raw)))
+        t = 0.0
+        for delay, k in keys:
+            t += delay / (mips * 1e6) * 1000.0 * 1.25 + (60 if delay else 0)   # 25 % margin: the speed varies while the list is open
+            QTimer.singleShot(int(t), lambda k=k: self.session.send_raw(k) if self.session.running() else None)
+
+        def done():
+            self._switching = False
+            for b in self.source_buttons:
+                b.setEnabled(True)
+            self.lbl_switch.setText('%s: keys sent. If the list was still closing, press it again.' % text)
+        QTimer.singleShot(int(t) + 300, done)
+
     def _on_speed(self, v):
+        self._last_speed = v
         if not self.btn_pause.isChecked():
             self.speed_label.setText('%.1f M instr/s · ~%.0f MHz' % (v, v * self.run_cpi))
             self.speed_label.show()
