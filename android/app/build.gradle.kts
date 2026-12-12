@@ -8,6 +8,12 @@ plugins {
 
 val repoRoot: File = rootDir.parentFile
 val versionText = File(repoRoot, "VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.0.0"
+// ccache in front of the NDK compilers when it is on PATH (CI installs it): native/gen is ~68 MB of generated C++ and is byte-identical
+// between builds of the same firmware, so a warm cache turns most of the native compile into cache hits. -PmantaCcache=false turns it off.
+val ccachePath: String? = if ((project.findProperty("mantaCcache") as String?) == "false") null else
+    System.getenv("PATH").orEmpty().split(File.pathSeparator).asSequence()
+        .flatMap { dir -> sequenceOf(File(dir, "ccache"), File(dir, "ccache.exe")) }
+        .firstOrNull { it.isFile && it.canExecute() }?.absolutePath
 
 android {
     namespace = "dev.vthreex.manta"
@@ -21,7 +27,10 @@ android {
         versionCode = versionText.split(".").map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
         versionName = versionText
         ndk { abiFilters += listOf("arm64-v8a") + ((project.findProperty("mantaAbis") as String?)?.split(",")?.filter { it.isNotBlank() && it != "arm64-v8a" } ?: emptyList()) }
-        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } }
+        externalNativeBuild { cmake {
+            arguments += listOf("-DANDROID_STL=c++_static")
+            ccachePath?.let { arguments += listOf("-DCMAKE_C_COMPILER_LAUNCHER=$it", "-DCMAKE_CXX_COMPILER_LAUNCHER=$it") }
+        } }
     }
 
     signingConfigs {

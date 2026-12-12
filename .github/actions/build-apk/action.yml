@@ -1,0 +1,46 @@
+name: Build the Android APK
+description: >-
+  Shared by android.yml and release.yml. Recompiles the firmware into native/gen and builds the release APK
+  (android/app/build/outputs/apk/release/). Speed-ups: Gradle caches (setup-java), ccache in front of the NDK compilers
+  (native/gen is ~68 MB of generated C++ that is byte-identical for the same firmware, so warm runs are mostly cache hits),
+  and the NDK/CMake/platform are only installed when the runner image doesn't already have them.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: gradle
+        cache-dependency-path: |
+          android/*.gradle.kts
+          android/app/build.gradle.kts
+          android/gradle/wrapper/gradle-wrapper.properties
+          android/gradle.properties
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install the NDK, CMake and platform if the runner image lacks them
+      shell: bash
+      run: |
+        need=()
+        [ -d "$ANDROID_HOME/ndk/27.2.12479018" ] || need+=("ndk;27.2.12479018")
+        [ -d "$ANDROID_HOME/cmake/3.22.1" ] || need+=("cmake;3.22.1")
+        [ -d "$ANDROID_HOME/platforms/android-36" ] || need+=("platforms;android-36")
+        if [ ${#need[@]} -eq 0 ]; then echo "all preinstalled"; else echo "installing: ${need[*]}"; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${need[@]}" > /dev/null; fi
+    - uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: android-arm64
+        max-size: 2G
+    - name: Recompile the firmware (native/gen)
+      shell: bash
+      run: python3 android/tools/prepare_gen.py
+    - name: Build the APK
+      shell: bash
+      working-directory: android
+      env:
+        CCACHE_BASEDIR: ${{ github.workspace }}
+        CCACHE_NOHASHDIR: 'true'
+      run: |
+        ./gradlew assembleRelease --console=plain
+        ccache --show-stats || true
