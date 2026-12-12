@@ -4,7 +4,7 @@ name: Release
 # Windows ships as ONE file, MantaEmulator-Setup-v<VERSION>.exe (Inno Setup, per-user, no admin): the Qt Control Centre + emulator
 # binaries. Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py). It contains no
 # firmware images: bring your own dump (see firmware/README.md).
-# Pull requests that touch the installer build it as a workflow artifact without publishing anything.
+# Pull requests that touch the installer build it and the APK as workflow artifacts without publishing anything.
 # The Android APK is attached too (built in parallel, uploaded once the Windows job has created the release). Like the Android app
 # workflow artifact and the GitHub Pages live build, the APK carries the recompiled firmware and the live save state.
 on:
@@ -102,7 +102,6 @@ jobs:
           if ($LASTEXITCODE -eq 0) { gh release upload $env:TAG $env:PKG --clobber }
           else { gh release create $env:TAG $env:PKG --title "Manta emulator $env:TAG" --generate-notes --target $env:GITHUB_SHA }
   android-apk:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
@@ -150,7 +149,7 @@ jobs:
   android-publish:
     # waits for windows-release so the release exists (no race between two jobs both trying to create it)
     needs: [windows-release, android-apk]
-    if: github.event.inputs.publish != 'false'
+    if: github.event_name != 'pull_request' && github.event.inputs.publish != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
