@@ -90,8 +90,17 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     if (!o.exploratoryDtvDemod) throw std::runtime_error("--exploratory-dtv-audio needs --exploratory-dtv-demod");
     dtvAudio_ = std::make_unique<MpegAudio>();
     dtvAudio_->hostOutput = false;   // a host backend (desktop window, browser page) turns this on when it starts reading
-    if (!o.audioWav.empty()) { wav_ = std::make_unique<WavOut>(o.audioWav); dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); }; }
-  } else if (!o.audioWav.empty()) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio");
+  }
+  if (o.exploratorySourceSound) {   // EXPLORATORY source sound: host PCM for the source the firmware selects and unmutes (docs/source-sound-model.md)
+    sourceSound_ = std::make_unique<SourceSound>();
+    sourceSound_->hostOutput = false;   // a host backend turns this on when it starts reading
+  }
+  if (!o.audioWav.empty()) {
+    if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio or --exploratory-source-sound");
+    wav_ = std::make_unique<WavOut>(o.audioWav);
+    if (dtvAudio_) dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
+    if (sourceSound_) sourceSound_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
+  }
   if (!o.exploratoryAtvStations.empty()) setAtvStations(o.exploratoryAtvStations);
   if (!o.exploratoryDtvMuxes.empty()) setDtvMuxes(o.exploratoryDtvMuxes);
   riu_.candidateMiu = o.candidateMiu;
@@ -387,6 +396,10 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     const auto& t = *o.exploratoryInputTiming;
     riu_.inputTiming.on = true; riu_.inputTiming.hperiod = t[0]; riu_.inputTiming.vtotal = t[1]; riu_.inputTiming.sync = uint8_t(t[2]);
     riu_.inputTiming.window = t[4] || t[6]; riu_.inputTiming.vstart = t[3]; riu_.inputTiming.hstart = t[4]; riu_.inputTiming.vend = t[5]; riu_.inputTiming.hend = t[6];
+  }
+  if (!o.exploratoryHdmi2Signal.empty()) {   // EXPLORATORY cable on the HDMI2 connector from the start (main.cpp checked the mode)
+    if (auto t = hdmiModeTiming(o.exploratoryHdmi2Signal)) { auto& c = riu_.hdmi2Timing; c.on = true; c.hperiod = (*t)[0]; c.vtotal = (*t)[1]; c.sync = uint8_t((*t)[2]);
+      c.window = true; c.vstart = (*t)[3]; c.hstart = (*t)[4]; c.vend = (*t)[5]; c.hend = (*t)[6]; }
   }
   for (auto& [address, mask] : o.selfClearBits) riu_.selfClearBits.push_back({address, mask});
   riu_.zeroUnknownKeepsKnown=o.unverifiedFirmware;
@@ -1018,7 +1031,7 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
   }
-  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
+  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
   if(!m.options_.historyPcs.empty() && a>=0x80000000u && a<0x81000000u)
     for(auto pc:m.options_.historyPcs)if(pc==a){m.publishPreview();break;}
   if(!m.watchSet_.empty() && a>=0x80000000u && a<0x81000000u && ((a>>2)&0x3fffff)<m.watchSet_.size()*8 && (m.watchSet_[((a>>2)&0x3fffff)>>3]>>(((a>>2)&0x3fffff)&7)&1)){
@@ -1478,7 +1491,7 @@ void Msd309Machine::codeHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
   m.prevPc_ = uint32_t(a);
   ++m.dispatches_;
   if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) m.copro_.run(0x4000);
-  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty())) m.serviceVirtualRemote();
+  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_)) m.serviceVirtualRemote();
   if (m.options_.previewStore && (m.dispatches_ & m.options_.previewMask) == 0 && m.previewDue()) m.publishPreviewLive();
   else if (!m.options_.gopFrameHistory.empty() && (m.dispatches_ & ((uint64_t(1) << m.options_.gopHistoryLog2) - 1)) == 0) m.publishPreview();
   m.recordPc(uint32_t(a));
@@ -1561,7 +1574,7 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
   }
-  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty()) m.serviceVirtualRemote();
+  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) m.serviceVirtualRemote();
 }
 // Fast mode, every instruction: remember the PC (exact only here) and make CP0 Count observable exactly like tickInstr does.
 void Msd309Machine::pcHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
@@ -2956,16 +2969,20 @@ void Msd309Machine::setAtvStations(const std::string& spec) {
   riu_.atvStations=std::move(stations);vbiSeq_=0;
 }
 void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requestedAt) {
-  // EXPLORATORY generated HDMI/DVI input (docs/hdmi-input-model.md), changed at run time like plugging a cable: "hdmi-signal=1920x1080@60" or
-  // "hdmi-signal=off"; "input-picture=FILE.bmp" (empty = built-in picture). Not remote keys.
+  // EXPLORATORY generated HDMI/DVI input (docs/hdmi-input-model.md), changed at run time like plugging a cable: "hdmi-signal=[PORT:]MODE" or
+  // "hdmi-signal=[PORT:]off", PORT 1 (default) or 2 = the HDMI1 / HDMI2 connector; "input-picture=[PORT:]FILE.bmp" (empty = built-in picture). Not remote keys.
   if (function.rfind("hdmi-signal=", 0) == 0) {
-    const std::string mode = function.substr(12);
-    if (mode == "off") { riu_.inputTiming = {}; irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY HDMI signal removed"}); return; }
+    std::string mode = function.substr(12); int port = 1;
+    if (mode.size() > 2 && (mode[0] == '1' || mode[0] == '2') && mode[1] == ':') { port = mode[0] - '0'; mode = mode.substr(2); }
+    auto& cable = port == 2 ? riu_.hdmi2Timing : riu_.inputTiming;
+    const std::string name = "HDMI" + std::to_string(port);
+    if (mode == "off") { cable = {}; (port == 2 ? options_.exploratoryHdmi2Signal : options_.exploratoryHdmiSignal).clear();
+      irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY " + name + " signal removed"}); return; }
     if (auto t = hdmiModeTiming(mode)) {
-      riu_.inputTiming.on = true; riu_.inputTiming.hperiod = (*t)[0]; riu_.inputTiming.vtotal = (*t)[1]; riu_.inputTiming.sync = uint8_t((*t)[2]);
-      riu_.inputTiming.window = true; riu_.inputTiming.vstart = (*t)[3]; riu_.inputTiming.hstart = (*t)[4]; riu_.inputTiming.vend = (*t)[5]; riu_.inputTiming.hend = (*t)[6];
-      options_.exploratoryHdmiSignal = mode;
-      irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY HDMI signal " + mode});
+      cable.on = true; cable.hperiod = (*t)[0]; cable.vtotal = (*t)[1]; cable.sync = uint8_t((*t)[2]);
+      cable.window = true; cable.vstart = (*t)[3]; cable.hstart = (*t)[4]; cable.vend = (*t)[5]; cable.hend = (*t)[6];
+      (port == 2 ? options_.exploratoryHdmi2Signal : options_.exploratoryHdmiSignal) = mode;
+      irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY " + name + " signal " + mode});
     } else irLog_.push_back({dispatches_, function, -1, false, "unknown HDMI mode (" + hdmiModeList() + ")"});
     return;
   }
@@ -2997,6 +3014,20 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
     return;
   }
   if (function.rfind("dtv-muxes=", 0) == 0) { setDtvMuxes(function.substr(10)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY DVB-T multiplexes"}); return; }
+  // EXPLORATORY source sound: "source-sound=SRC[=FILE|tone]" plugs a sound into source SRC, "source-sound=SRC=off" unplugs it
+  // (SRC: atv, av1, av2, svideo, scart, ypbpr, vga; see audibleSource()). Heard only while the firmware selects SRC and unmutes its speaker.
+  if (function.rfind("source-sound=", 0) == 0) {
+    if (!sourceSound_) { irLog_.push_back({dispatches_, function, -1, false, "needs --exploratory-source-sound"}); return; }
+    const std::string spec = function.substr(13);
+    const size_t eq = spec.find('=');
+    const std::string src = spec.substr(0, eq), what = eq == std::string::npos ? std::string() : spec.substr(eq + 1);
+    static const std::set<std::string> known = {"atv", "av1", "av2", "svideo", "scart", "ypbpr", "vga", "hdmi1", "hdmi2"};
+    if (!known.count(src)) { irLog_.push_back({dispatches_, function, -1, false, "unknown source (atv, av1, av2, svideo, scart, ypbpr, vga, hdmi1, hdmi2)"}); return; }
+    if (what == "off") { sourceSound_->set(src, nullptr); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY source sound removed from " + src}); return; }
+    try { sourceSound_->set(src, SourceSound::load(what)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY source sound " + src + " = " + (what.empty() ? "tone" : what)}); }
+    catch (const std::exception& e) { irLog_.push_back({dispatches_, function, -1, false, e.what()}); }
+    return;
+  }
   // EXPLORATORY line inputs (docs/line-input-model.md), changed at run time like plugging a cable: "line-signal=CONNECTOR[=PICTURE.bmp]" plugs a
   // PAL source into av1|av2|svideo|scart (empty picture = built-in picture), "line-signal=CONNECTOR=off" unplugs it, "line-signal=off" unplugs all.
   if (function.rfind("line-signal=", 0) == 0) {
@@ -3012,7 +3043,10 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
   }
   if (function.rfind("atv-stations=", 0) == 0) { setAtvStations(function.substr(13)); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY ATV stations"}); return; }
   if (function.rfind("input-picture=", 0) == 0) {
-    options_.exploratoryInputPicture = function.substr(14); inputPicture_ = {};
+    std::string file = function.substr(14);
+    if (file.rfind("2:", 0) == 0) options_.exploratoryHdmi2Picture = file.substr(2);   // HDMI2's own picture
+    else options_.exploratoryInputPicture = file.rfind("1:", 0) == 0 ? file.substr(2) : file;
+    inputPicture_ = {};
     irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY input picture"});
     return;
   }
@@ -3056,7 +3090,73 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
     irLog_.push_back({dispatches_, function, raw, false, std::string("deferred: ") + error.what()});
   }
 }
+// EXPLORATORY source sound gate (docs/source-sound-model.md). Read-only: every value is the ORIGINAL firmware's own last write.
+//  * speaker unmuted: 1F225B18 bit 7 clear. The firmware sets it with the MUTE key (0x26 -> 0xA6, with 1F225B44/B4C) and on every source
+//    switch while no signal is detected (0xFF); it clears it once a signal is found (ATV station locked: 0x26). VOL+/VOL- move the low bits.
+//  * audio input mux 1F2258D0 (also D4/EC): 0xAE on ATV, 0xAA on the analog line inputs (AV1, YPbPr seen), 0xAD on HDMI.
+//  * line input: the video path tells the connectors apart (SC bank 1 reg 0x02 bits 2:0 = 0 analog ADC: 1F204A04 = 0x6000 YPbPr,
+//    0x4000 VGA; = 4 CVBS/Y-C: Riu::selectedLineInput(), i.e. 1F204A00 = 0x28 SCART, 0x18 S-Video, 0x08 AV1/AV2 with 1F204A08 = 0x0904 AV1,
+//    0x0902 AV2, plus 1F204A0C).
+//    Observed after the firmware's own source switch to each input (host runs, docs/source-sound-model.md).
+std::string Msd309Machine::audibleSource() const {
+  if (riu_.knownBits(0x1f225b18, 1) != 0xff || (riu_.storedValue(0x1f225b18, 1) & 0x80)) return {};
+  return soundSource();
+}
+std::string Msd309Machine::soundSource() const {
+  if (riu_.knownBits(0x1f2258d0, 1) != 0xff) return {};
+  const unsigned mux = riu_.storedValue(0x1f2258d0, 1);
+  if (mux == 0xae) return "atv";   // its sound is the tuned station's: serviceSourceSound() also needs a locked station (atv-stations=...)
+  if (mux == 0xad) return hdmiAudibleSource();
+  if (mux != 0xaa) return {};
+  const auto sel = riu_.scByte(1, 0x08);
+  if ((sel.known & 7) != 7) return {};
+  if ((sel.value & 7) == 0) {
+    if (riu_.knownBits(0x1f204a04, 2) != 0xffff) return {};
+    const unsigned adc = riu_.storedValue(0x1f204a04, 2);
+    return adc == 0x6000 ? "ypbpr" : adc == 0x4000 ? "vga" : "";
+  }
+  if ((sel.value & 7) == 7) return hdmiAudibleSource();   // DVI: the HDMI video path with the analog audio input (docs/hdmi-input-model.md "Sound")
+  if ((sel.value & 7) == 4) {   // the line-input model's connector rule (Riu::selectedLineInput, docs/line-input-model.md)
+    const auto l = riu_.selectedLineInput();
+    return l == Riu::LineInput::None ? std::string() : std::string(Riu::lineInputName(l));
+  }
+  return {};
+}
+// EXPLORATORY HDMI/DVI sound (docs/hdmi-input-model.md "Sound"): the connector the firmware routes to the scaler, if it has a cable (Riu::hdmiAudioRouted).
+// Called for audio mux 0xAD (the HDMI audio input, set while HDMI has no signal) and for 0xAA with the HDMI video path: with the generated (DVI)
+// signal the firmware switches the audio to 0xAA, the analog input it also uses for AV/YPbPr/VGA, as a TV does for DVI sound.
+std::string Msd309Machine::hdmiAudibleSource() const {
+  if (riu_.hdmiAudioRouted(1)) return "hdmi1";
+  if (riu_.hdmiAudioRouted(2)) return "hdmi2";
+  return {};
+}
+void Msd309Machine::serviceSourceSound() {
+  if (!sourceSound_ || sourceSound_->empty()) return;
+  const std::string was = sourceSound_->playing();
+  std::string src = audibleSource();
+  if (src == "atv" && riu_.atvLockedStation() < 0) src.clear();   // no station on the tuned frequency: nothing to hear
+  sourceSound_->advance(virtualTime_.cycles(dispatches_), src);
+  if (sourceSound_->playing() != was)
+    std::fprintf(stderr, "EXPLORATORY source sound at dispatch %llu: %s (firmware audio mux %02x, speaker %02x; firmware volume not applied)\n", (unsigned long long)dispatches_,
+                 sourceSound_->playing().empty() ? ("silent, was " + was).c_str() : ("playing " + sourceSound_->playing()).c_str(),
+                 riu_.storedValue(0x1f2258d0, 1), riu_.storedValue(0x1f225b18, 1));
+}
+void Msd309Machine::setAudioHost(bool output, bool pace) {
+  if (dtvAudio_) { dtvAudio_->hostOutput = output; dtvAudio_->paceToHost = pace; }
+  if (sourceSound_) { sourceSound_->hostOutput = output; sourceSound_->paceToHost = pace; }
+}
+size_t Msd309Machine::audioRead(int16_t* stereo, size_t frames) {
+  size_t n = dtvAudio_ ? dtvAudio_->read(stereo, frames) : 0;
+  if (!sourceSound_) return n;
+  if (!n) return sourceSound_->read(stereo, frames);
+  // Both models produced (only at a source switch): mix, saturating
+  audioMix_.resize(frames * 2);
+  const size_t m = sourceSound_->read(audioMix_.data(), frames);
+  for (size_t i = 0; i < m * 2; ++i) stereo[i] = int16_t(std::clamp(int(i < n * 2 ? stereo[i] : 0) + int(audioMix_[i]), -32768, 32767));
+  return std::max(n, m);
+}
 void Msd309Machine::serviceVirtualRemote() {
+  serviceSourceSound();
   for (size_t i = 0; i < sarReleases_.size();)
     if (sarReleases_[i].first <= dispatches_) { riu_.setSarInput(sarReleases_[i].second, 3300); sarReleases_.erase(sarReleases_.begin() + i); } else ++i;
   if (options_.remoteQueue) while (options_.remoteQueue->paused.load()) std::this_thread::sleep_for(std::chrono::milliseconds(4));   // front-end pause: no guest state changes while waiting
@@ -3118,14 +3218,14 @@ void Msd309Machine::publishPreviewLive() const {
       }
     }
     mix(riu_.geBlendCopies); mix(riu_.geI2Glyphs); mix(riu_.geUniformStretches);
-    if (riu_.inputTiming.on || riu_.ypbprTiming.on || riu_.vgaTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0 || riu_.lineSignalNow() || options_.exploratoryMvopPlane) {   // EXPLORATORY input/MVOP picture: signal, picture and the firmware registers that place it
+    if (riu_.hdmiTiming().on || riu_.ypbprTiming.on || riu_.vgaTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0 || riu_.lineSignalNow() || options_.exploratoryMvopPlane) {   // EXPLORATORY input/MVOP picture: signal, picture and the firmware registers that place it
       { const auto l = riu_.lineSignalInput(); mix(0x11e0 + uint64_t(l)); if (l != Riu::LineInput::None) mix(std::hash<std::string>{}(riu_.lineSignals[size_t(l)].picture)); }
       { double off = 0; int st = riu_.atvLockedStation(&off); mix(uint64_t(st + 1)); if (st >= 0) { mix(std::hash<std::string>{}(riu_.atvStations[size_t(st)].picture)); mix(uint64_t(int64_t(off * 1000)));
         mix(dispatches_ >> 22); } }   // the interference changes from frame to frame
       static const Riu::InputTiming noSignal{};
-      const auto* ext = riu_.externalInputTiming(); const auto& t = ext ? *ext : noSignal; mix(uint64_t(ext == &riu_.vgaTiming) | uint64_t(ext == &riu_.ypbprTiming) << 1);
+      const auto* ext = riu_.externalInputTiming(); const auto& t = ext ? *ext : noSignal; mix(uint64_t(ext == &riu_.vgaTiming) | uint64_t(ext == &riu_.ypbprTiming) << 1); mix(uint64_t(riu_.hdmiSelectedPort() + 2));
       mix(t.hperiod); mix(t.vtotal); mix(t.hstart); mix(t.vstart); mix(t.hend); mix(t.vend); mix(inputPicture_.width); mix(inputPicture_.height); if (dtvVideo_ && riu_.dtvLockedMux() >= 0) dtvVideo_->advance(virtualTime_.cycles(dispatches_)); mix(dtvVideo_ ? dtvVideo_->serial() : 0);
-      mix(std::hash<std::string>{}(options_.exploratoryInputPicture));
+      mix(std::hash<std::string>{}(options_.exploratoryInputPicture)); mix(std::hash<std::string>{}(options_.exploratoryHdmi2Picture));
       for (unsigned reg : {0x19u, 0x04u, 0x05u, 0x06u, 0x07u, 0x08u, 0x09u, 0x0au, 0x0bu, 0x26u, 0x27u, 0x28u, 0x29u, 0x2au, 0x2bu, 0x2cu, 0x2du, 0x2eu, 0x2fu}) { auto l = riu_.scByte(0x10, reg * 4), hb = riu_.scByte(0x10, reg * 4 + 1); mix(l.value | l.known << 8 | uint64_t(hb.value) << 16 | uint64_t(hb.known) << 24); }
       for (unsigned reg : {0x03u, 0x10u, 0x11u, 0x12u, 0x13u, 0x16u, 0x17u}) { auto l = riu_.scByte(0x12, reg * 4), hb = riu_.scByte(0x12, reg * 4 + 1); mix(l.value | l.known << 8 | uint64_t(hb.value) << 16 | uint64_t(hb.known) << 24); }
       for (unsigned reg : {0x36u, 0x37u, 0x38u}) { auto l = riu_.scByte(0x0f, reg * 4), hb = riu_.scByte(0x0f, reg * 4 + 1); mix(l.value | l.known << 8 | uint64_t(hb.value) << 16 | uint64_t(hb.known) << 24); }
@@ -3295,10 +3395,11 @@ void Msd309Machine::publishPreview() const {
     // V size, H size relative to the input timing). Nearest scaling; no colour processing. Not decoded video, not verified panel output.
     // ATV (docs/atv-tuner-model.md): the picture of the station the tuner is locked to, through the same scaler/colour path; interference below.
     // Line inputs (docs/line-input-model.md): the picture of the source plugged into the connector the firmware selected, through the same path.
+    const std::string& hdmiPicture=(extSig==&riu_.hdmi2Timing)?options_.exploratoryHdmi2Picture:options_.exploratoryInputPicture;   // HDMI2 has its own picture (hdmi-input-model.md "HDMI2")
     const bool line=lineIn!=Riu::LineInput::None;
     double atvOff=0; const int atvSt=(extSig||line)?-1:riu_.atvLockedStation(&atvOff);
     const int dtvMx=(extSig||line||atvSt>=0)?-1:riu_.dtvLockedMux();
-    const std::string wantPicture = line ? riu_.lineSignals[size_t(lineIn)].picture : atvSt>=0 ? riu_.atvStations[size_t(atvSt)].picture : (dtvMx>=0 && !options_.exploratoryInputPicture.empty()) ? options_.exploratoryInputPicture : dtvMx>=0 ? riu_.dtvMuxes[size_t(dtvMx)].picture : options_.exploratoryInputPicture;
+    const std::string wantPicture = line ? riu_.lineSignals[size_t(lineIn)].picture : atvSt>=0 ? riu_.atvStations[size_t(atvSt)].picture : (dtvMx>=0 && !options_.exploratoryInputPicture.empty()) ? options_.exploratoryInputPicture : dtvMx>=0 ? riu_.dtvMuxes[size_t(dtvMx)].picture : hdmiPicture;
     if(dtvMx>=0 && dtvVideo_ && options_.exploratoryInputPicture.empty()){   // DTV: MVD decoded video unless user selected an explicit DTV picture
       dtvVideo_->advance(virtualTime_.cycles(dispatches_));
       if(dtvVideo_->hasPicture()){ if(dtvVideoShown_!=dtvVideo_->serial()){ inputPicture_=dtvVideo_->picture(); dtvVideoShown_=dtvVideo_->serial(); } }
@@ -3327,7 +3428,7 @@ void Msd309Machine::publishPreview() const {
       // YPbPr/VGA (EXPLORATORY): the analog capture window is counted in ADC samples, samples per line = ADC PLL divider (1F204C00) + 3; one picture
       // pixel = samples / mode H total ADC samples (2 for 576p component, 1 for the HD modes tested). ASSUMPTION: same H origin as the HDMI window.
       double sx=1;
-      if(extSig && extSig!=&riu_.inputTiming && extSig->htotal) if(auto spl=riu_.adcSamplesPerLine()) if(*spl>extSig->htotal/2) sx=double(*spl)/extSig->htotal;
+      if(extSig && extSig!=&riu_.inputTiming && extSig!=&riu_.hdmi2Timing && extSig->htotal) if(auto spl=riu_.adcSamplesPerLine()) if(*spl>extSig->htotal/2) sx=double(*spl)/extSig->htotal;
       if(atvSt<0 && dtvMx<0 && !line && cvs&&chs&&cvz&&chz&&*chz&&*cvz){cx=double(*chs)/sx-t.hstart;cy=double(*cvs)-t.vstart;cw=*chz/sx;ch=*cvz;}
       // Colour pipeline (EXPLORATORY): the source sends RGB; the scaler input converts it to YCbCr (ASSUMPTION: BT.601 full range, Cb/Cr centred at 128);
       // the VOP colour matrix the ORIGINAL firmware programs (bank 0x10 regs 0x26..0x2E, rows R/G/B x columns Cr/Y/Cb, 13-bit sign-magnitude s2.10;
@@ -3539,6 +3640,12 @@ std::string Msd309Machine::summary() const {
         ", \"errors\": " + std::to_string(a.errors()) + ", \"dropped_packets\": " + std::to_string(a.droppedPackets()) + ", \"queued_packets\": " + std::to_string(a.queued()) +
         ", \"samples_out\": " + std::to_string(a.samplesOut()) + ", \"gaps\": " + std::to_string(a.gaps()) + ", \"host_overruns\": " + std::to_string(a.hostOverruns()) +
         ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": false}"; }()
+    << [&]{ if (!sourceSound_) return std::string(); const auto& a = *sourceSound_;
+        return ",\n  \"source_sound\": {\"exploratory\": true, \"plugged\": \"" + a.describe() + "\", \"audible_source\": \"" + audibleSource() +
+        "\", \"selected_source\": \"" + soundSource() + "\", \"registers\": \"" + [&]{ char t[160]; const auto sc = riu_.scByte(1, 0x08); std::snprintf(t, sizeof t, "1F225B18=%02x/%02x 1F2258D0=%02x/%02x SC1.02=%02x/%02x 1F204A00=%02x/%02x 1F204A04=%04x/%04x 1F204A08=%04x/%04x",
+          riu_.storedValue(0x1f225b18, 1), riu_.knownBits(0x1f225b18, 1), riu_.storedValue(0x1f2258d0, 1), riu_.knownBits(0x1f2258d0, 1), unsigned(sc.value), unsigned(sc.known),
+          riu_.storedValue(0x1f204a00, 1), riu_.knownBits(0x1f204a00, 1), riu_.storedValue(0x1f204a04, 2), riu_.knownBits(0x1f204a04, 2), riu_.storedValue(0x1f204a08, 2), riu_.knownBits(0x1f204a08, 2)); return std::string(t); }() + "\"" + ", \"playing\": \"" + a.playing() + "\", \"starts\": " + std::to_string(a.starts()) + ", \"samples_out\": " + std::to_string(a.samplesOut()) +
+        ", \"host_overruns\": " + std::to_string(a.hostOverruns()) + ", \"firmware_mute_applied\": true, \"firmware_volume_applied\": false}"; }()
     << [&]{ std::string o; if (const char* e = std::getenv("MANTA_RAM_DUMP")) {   // diagnostic: "ADDR+LEN,..." guest RAM bytes in the summary
         std::string spec = e; size_t at = 0; o = ",\n  \"ram_dump\": {";
         while (at < spec.size()) { size_t c = spec.find(',', at); if (c == std::string::npos) c = spec.size(); auto item = spec.substr(at, c - at); at = c + 1;

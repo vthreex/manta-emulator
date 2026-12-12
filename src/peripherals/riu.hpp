@@ -702,6 +702,26 @@ public:
   // locked the mode detector sees the stream's 576p50 timing (set by the machine from the mode table). Without it the firmware computes a
   // 10x10 capture window and keeps the NO SIGNAL placeholder.
   InputTiming dtvTiming;
+  // EXPLORATORY second HDMI connector (docs/hdmi-input-model.md "HDMI2"): `inputTiming` is the cable on HDMI1, `hdmi2Timing` the cable on HDMI2.
+  InputTiming hdmi2Timing;
+  // Which HDMI connector the ORIGINAL firmware routes to the scaler: its source switch (806013B0 / 80601484) writes 0x1F221384 bits 2:0 = 2 when
+  // HDMI1 is selected and = 1 when HDMI2 is selected (both observed in write logs; the bit meaning beyond that is not known). 0 = no such write yet
+  // (legacy: answered as HDMI1, as before this model), -1 = a value that names neither connector.
+  int hdmiSelectedPort() const {
+    const RiuByte* b = bytes_.findPtr(0x1f221384);
+    if (!b || (b->known & 7) != 7) return 0;
+    return (b->value & 7) == 2 ? 1 : (b->value & 7) == 1 ? 2 : -1;
+  }
+  // The cable on the connector the firmware currently selects (an empty, unplugged timing if it selects neither).
+  const InputTiming& hdmiTiming() const { static const InputTiming none; const int p = hdmiSelectedPort(); return p == 2 ? hdmi2Timing : p >= 0 ? inputTiming : none; }
+  bool hdmiCablePlugged() const { return inputTiming.on || hdmi2Timing.on; }
+  // EXPLORATORY HDMI/DVI sound gate (host-side sound only; the audio DSP is not emulated): true while the firmware routes HDMI connector `port`
+  // (1/2) to the scaler (bank 1 reg 0x02 & 7 = 7 and 0x1F221384 as above) and that connector has a cable. The audio input mux is checked by the caller.
+  bool hdmiAudioRouted(int port) const {
+    const auto sel = scByte(1, 0x08); if ((sel.known & 7) != 7 || (sel.value & 7) != 7) return false;
+    const int p = hdmiSelectedPort(); if ((p == 0 ? 1 : p) != port) return false;
+    return (port == 2 ? hdmi2Timing : inputTiming).on;
+  }
   // EXPLORATORY analog component inputs (docs/analog-input-model.md): YPbPr and VGA reach the scaler through the analog ADC, bank 1 reg 0x02
   // bits 2:0 = 0 (observed YPbPr 0x4F0, VGA 0x80). The firmware separates them with ADC mux reg 1F204A04 (observed YPbPr 0x6000, VGA 0x4000;
   // meaning inferred from the write-log diff, not documented). Each timing answers only while its own connector is selected. Generated, not measured.
@@ -727,15 +747,15 @@ public:
   const InputTiming* externalInputTiming() const {
     auto sel = scByte(1, 0x08);
     if ((sel.known & 7) == 7 && (sel.value & 7) == 0) if (auto* a = analogTimingSelected()) return a;
-    return inputTiming.on ? &inputTiming : nullptr;
+    return hdmiTiming().on ? &hdmiTiming() : nullptr;   // the cable on the HDMI connector the firmware selects (HDMI2 section)
   }
-  bool inputTimingActive() const { return inputTiming.on || ypbprTiming.on || vgaTiming.on || (dtvTiming.on && dtvLockedMux() >= 0); }
+  bool inputTimingActive() const { return hdmiCablePlugged() || ypbprTiming.on || vgaTiming.on || (dtvTiming.on && dtvLockedMux() >= 0); }
   std::optional<uint8_t> inputTimingByte(uint32_t a) const {
     if (!inputTimingActive() || scBank() != 1u) return {};
     // only while the firmware selects the digital (HDMI/DVI) input: bank 1 reg 0x02 bits 2:0 = 7 (observed: HDMI 0x407/0x487, AV 0x584, YPbPr 0x4F0, VGA 0x80)
     const InputTiming* tp = nullptr;
     { auto sel = scByte(1, 0x08); if (!(sel.known & 7)) return {};
-      if ((sel.value & 7) == 7 && inputTiming.on) tp = &inputTiming; else if ((sel.value & 7) == 4 && dtvTiming.on && dtvLockedMux() >= 0) tp = &dtvTiming;
+      if ((sel.value & 7) == 7 && hdmiTiming().on) tp = &hdmiTiming(); else if ((sel.value & 7) == 4 && dtvTiming.on && dtvLockedMux() >= 0) tp = &dtvTiming;
       else if ((sel.value & 7) == 0 && (tp = analogTimingSelected())) {} else return {}; }
     const InputTiming& inputTiming = *tp;
     switch (a) {
@@ -834,6 +854,7 @@ public:
   void prepareMaskedRead(uint32_t a, uint32_t consumed) { hasFastConsumed_ = true; fastConsumedAddr_ = a; fastConsumedMask_ = consumed; }
   void prepareOpaqueRead(uint32_t a) { opaqueRead_=a; }
   uint32_t knownBits(uint32_t a, unsigned size) const;
+  uint32_t storedValue(uint32_t a, unsigned size) const { return get(a, size); }   // the guest's last write (observation only; pair with knownBits)
   std::optional<bool> gopMiu1(unsigned bank)const{
     if(bank!=1 && bank!=4)return {};
     unsigned mask=bank==1?0x20:0x40;

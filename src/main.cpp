@@ -40,7 +40,7 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
     "--audio-wav"};
   static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test",
-    "--exploratory-dtv-audio", "--no-audio-out"};   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
+    "--exploratory-dtv-audio", "--exploratory-source-sound", "--no-audio-out"};   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
   std::string canonical;
   for (size_t i = 1; i < args.size(); ++i) {
     if(args[i]=="--exploratory-gop-indexed-preview" || args[i]=="--diagnostic-copro-boundary-stop")continue; // presentation/debugger only
@@ -92,6 +92,8 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryDtvDemod = true;
       else if (a == "--exploratory-dtv-audio")
         o.exploratoryDtvAudio = true;
+      else if (a == "--exploratory-source-sound")
+        o.exploratorySourceSound = true;
       else if (a == "--audio-wav")
         o.audioWav = value(i);
       else if (a == "--no-audio-out")
@@ -157,6 +159,10 @@ static int appMain(const std::vector<std::string> &args) {
         for (; k < 7 && at < spec.size(); ++k) { size_t used = 0; t[k] = uint16_t(std::stoul(spec.substr(at), &used, 0)); at += used; if (at < spec.size()) { if (spec[at] != ':') throw std::runtime_error("--exploratory-input-timing needs HPERIOD:VTOTAL:SYNC[:VSTART:HSTART:VEND:HEND]"); ++at; } }
         if (k != 3 && k != 7) throw std::runtime_error("--exploratory-input-timing needs 3 or 7 fields");
         o.exploratoryInputTiming = t;
+      }
+      else if (a == "--exploratory-hdmi2-signal") {   // the same modes, on the HDMI2 connector (docs/hdmi-input-model.md "HDMI2")
+        o.exploratoryHdmi2Signal = value(i);
+        if (!manta::hdmiModeTiming(o.exploratoryHdmi2Signal)) throw std::runtime_error("--exploratory-hdmi2-signal: unknown mode " + o.exploratoryHdmi2Signal + " (" + manta::hdmiModeList() + ")");
       }
       else if (a == "--exploratory-input-picture") o.exploratoryInputPicture = value(i);
       else if (a == "--exploratory-hdmi-signal") {   // MODE like 1920x1080@60, 1920x1080i@60, 1280x720@50 (see manta::hdmiModeTiming)
@@ -531,7 +537,8 @@ static int appMain(const std::vector<std::string> &args) {
                "--diagnostic-copro-boundary-stop: debugger halt when original multimedia code reaches an unresolved hardware boundary\n"
                "--exploratory-dtv-stations 'MHz|bandwidth|FILE.ts[;...]' or off: IDEAL RF HYPOTHESIS, no OFDM/ADC/timing calibration; silicon lock/TPS fields only, never FEC software state or channels\n"
                "--exploratory-dtv-audio: EXPLORATORY audio output (needs --exploratory-dtv-demod): the MPEG audio PID the ORIGINAL firmware routes to its audio decoder (TSP filter destination 10) is decoded by minimp3 and played on the host sound device; the audio DSP is not emulated, firmware volume/mute are not applied\n"
-               "--audio-wav FILE: write the --exploratory-dtv-audio output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"
+               "--exploratory-source-sound: EXPLORATORY sound for ATV and the analog inputs: the remote function source-sound=SRC[=FILE.wav|FILE.mp3|tone] (SRC atv, av1, av2, svideo, scart, ypbpr, vga; =off unplugs) sets a host sound per source; it plays only while the ORIGINAL firmware routes that source to its audio input mux and unmutes its speaker (docs/source-sound-model.md); the audio DSP is not emulated, firmware volume is not applied\n"
+               "--audio-wav FILE: write the --exploratory-dtv-audio / --exploratory-source-sound output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"
                "--no-audio-out: with a window, do not open the host sound device\n"
                "--candidate-tsp-packets: CANDIDATE unpaced post-FEC pin input from configured RF stations; original TSP PID/window/section DMA, no host service parser or FEC-state override\n"
                "--exploratory-vd-xram-poweron-zero: UNVERIFIED POWER-ON SRAM HYPOTHESIS; initialize private MCU XRAM once at board construction, preserve across CPU reset; no FEC/status reply override\n"
@@ -749,12 +756,12 @@ static int appMain(const std::vector<std::string> &args) {
     // EXPLORATORY DTV audio (--exploratory-dtv-audio): played on the host's default sound device next to the TV window.
 #ifndef MANTA_WEB
     manta::AudioOut audioOut;
-    if (auto* audio = machine.dtvAudio(); audio && !noAudioOut) {
+    if (machine.hasAudioOutput() && !noAudioOut) {
       std::string why;
-      audio->hostOutput = true; audio->paceToHost = true;
-      if (!audioOut.start([audio](int16_t* s, size_t n) { return audio->read(s, n); }, manta::MpegAudio::kOutRate, why)) {
-        audio->hostOutput = false; audio->paceToHost = false;
-        std::cerr << "EXPLORATORY DTV audio: no host sound output (" << why << "); use --audio-wav FILE to record it" << std::endl;
+      machine.setAudioHost(true, true);
+      if (!audioOut.start([&machine](int16_t* s, size_t n) { return machine.audioRead(s, n); }, manta::MpegAudio::kOutRate, why)) {
+        machine.setAudioHost(false, false);
+        std::cerr << "EXPLORATORY sound: no host sound output (" << why << "); use --audio-wav FILE to record it" << std::endl;
       }
     }
 #else

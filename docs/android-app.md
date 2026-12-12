@@ -44,6 +44,7 @@ cmake -S android/app/src/main/cpp -B /tmp/host -G Ninja -DCMAKE_BUILD_TYPE=Relea
 - Inputs panel, all **EXPLORATORY** (same messages as `site/live/worker.js`): generated HDMI signal with a picture, ATV stations, DVB-T multiplex
   (the example multiplex, or an own `.ts`). The USB stick and the in-browser ffmpeg conversion of the web page are not in the app.
 - DTV sound (`--exploratory-dtv-audio`) plays through an `AudioTrack`; blocking writes pace the machine to the sound's real time while it plays.
+- Source sound (`--exploratory-source-sound`, added by `android/tools/prepare_assets.py`): `source-sound=SRC[=FILE|tone]` sent like a key plugs a WAV/MP3 or a tone into ATV/AV1/AV2/S-Video/SCART/YPbPr/VGA; it plays through the same `AudioTrack` while the firmware selects and unmutes that source (docs/source-sound-model.md).
 
 ## Performance modes
 - **Standard** (no root, no ADB): the guest thread is pinned to the fastest CPU cluster (`sched_setaffinity` on our own thread), gets

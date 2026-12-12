@@ -1,0 +1,130 @@
+{
+ "s3": {
+  "run": "ATV station 864.25 MHz + MP3 on atv, MUTE at +650M, MUTE at +750M",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "atv=t440.mp3 (3.1 s)",
+   "audible_source": "atv",
+   "selected_source": "atv",
+   "registers": "1F225B18=26/ff 1F2258D0=ae/ff SC1.02=04/ff 1F204A00=08/ff 1F204A04=0400/ffff 1F204A08=0904/ffff",
+   "playing": "atv",
+   "starts": 2,
+   "samples_out": 1311122,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qav1": {
+  "run": "AV1 key, tone on av1 (no line signal model: firmware keeps NO SIGNAL and its speaker muted)",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "av1=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "av1",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=84/ff 1F204A00=08/ff 1F204A04=0400/ffff 1F204A08=0904/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qav2d": {
+  "run": "AV2 via source list",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "av2=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "av2",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=84/ff 1F204A00=08/ff 1F204A04=0400/ffff 1F204A08=0902/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qav2c": {
+  "run": "AV2 then back to SCART",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "av2=tone (1.0 s), scart=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "scart",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=84/ff 1F204A00=28/ff 1F204A04=5400/ffff 1F204A08=0900/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qsv": {
+  "run": "S-Video key",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "svideo=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "svideo",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=84/ff 1F204A00=18/ff 1F204A04=0410/ffff 1F204A08=0b31/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qypbpr": {
+  "run": "YPbPr key",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "av1=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "ypbpr",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=f0/ff 1F204A00=01/ff 1F204A04=6000/ffff 1F204A08=0000/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qvga": {
+  "run": "VGA key",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "vga=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "vga",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=80/ff 1F204A00=01/ff 1F204A04=4000/ffff 1F204A08=0000/ffff",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ },
+ "qbase": {
+  "run": "SCART (boot source, no switch)",
+  "source_sound": {
+   "exploratory": true,
+   "plugged": "scart=tone (1.0 s)",
+   "audible_source": "",
+   "selected_source": "",
+   "registers": "1F225B18=ff/ff 1F2258D0=aa/ff SC1.02=84/f7 1F204A00=28/ff 1F204A04=d405/7ff0 1F204A08=8da0/7b0f",
+   "playing": "",
+   "starts": 0,
+   "samples_out": 0,
+   "host_overruns": 0,
+   "firmware_mute_applied": true,
+   "firmware_volume_applied": false
+  }
+ }
+}

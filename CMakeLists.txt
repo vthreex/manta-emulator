@@ -26,7 +26,7 @@ target_sources(manta_core PRIVATE src/cpu/vd_mcu.cpp)
 add_library(manta_mpeg2 STATIC third_party/libmpeg2/alloc.c third_party/libmpeg2/cpu_accel.c third_party/libmpeg2/cpu_state.c third_party/libmpeg2/decode.c
  third_party/libmpeg2/header.c third_party/libmpeg2/idct.c third_party/libmpeg2/motion_comp.c third_party/libmpeg2/slice.c)
 target_include_directories(manta_mpeg2 PRIVATE third_party/libmpeg2)
-target_sources(manta_core PRIVATE src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp)   # EXPLORATORY MVD video / MAD audio output models
+target_sources(manta_core PRIVATE src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp)   # EXPLORATORY MVD video / MAD audio / source sound output models
 target_link_libraries(manta_core PUBLIC manta_mpeg2)
 target_link_libraries(manta_core PUBLIC manta_emu8051)
 target_include_directories(manta_core PUBLIC src "${UNICORN_INCLUDE}")
@@ -78,7 +78,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
   src/main.cpp src/ui/frontend_host.cpp
   src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp
   src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp
-  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/audio_out.cpp
+  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/audio_out.cpp
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp
   native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp
   native/runtime/http.cpp native/runtime/html_text.cpp
