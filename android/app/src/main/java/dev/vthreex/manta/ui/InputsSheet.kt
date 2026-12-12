@@ -42,6 +42,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -214,7 +215,7 @@ private fun SourceDetails(src: Source, wire: SignalWire?) {
             else Text("Built-in picture", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    SoundRow(src, onPicked = { if (plugged) plug() })
+    SoundRow(src)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { plug(); st.sounds[src]?.let { (_, p) -> InputWiring.sound[src]?.plug?.invoke(p)?.forEach(EmulatorController::key) }; st.plugged[src] = true },
             enabled = wire != null) { Text(if (plugged) "Replug" else "Plug in") }
@@ -241,7 +242,7 @@ private fun SwitchRow(src: Source) {
 
 /** Sound file for a source. Disabled until that source has a sound model in [InputWiring.sound]. */
 @Composable
-private fun SoundRow(src: Source, onPicked: () -> Unit = {}) {
+private fun SoundRow(src: Source) {
     val ctx = LocalContext.current
     val wire = InputWiring.sound[src]
     val chosen = NormalInputState.sounds[src]
@@ -253,8 +254,7 @@ private fun SoundRow(src: Source, onPicked: () -> Unit = {}) {
             val path = src.soundPath(ext)
             ctx.contentResolver.openInputStream(uri)!!.use { i -> FileOutputStream(File(EmulatorController.root, path).also { it.parentFile?.mkdirs() }).use { i.copyTo(it) } }
             NormalInputState.sounds[src] = name to path
-            if (src in Source.TV) wire?.plug?.invoke(path)?.forEach(EmulatorController::key)
-            onPicked()
+            wire?.plug?.invoke(path)?.forEach(EmulatorController::key)
         }.onFailure { err = "Could not read the file: ${it.message}" }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -266,7 +266,9 @@ private fun SoundRow(src: Source, onPicked: () -> Unit = {}) {
             chosen != null -> AssistChip(onClick = {
                 NormalInputState.sounds.remove(src); wire.unplug.forEach(EmulatorController::key)
             }, label = { Text(chosen.first) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove the sound", Modifier.size(16.dp)) })
-            else -> Text("No sound file", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> TextButton(onClick = {
+                NormalInputState.sounds[src] = "1 kHz tone" to "tone"; wire.plug("tone").forEach(EmulatorController::key)
+            }) { Text("Test tone") }
         }
     }
     if (err.isNotEmpty()) Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

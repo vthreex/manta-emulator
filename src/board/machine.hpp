@@ -123,6 +123,8 @@ struct Options {
   uint64_t exploratoryTspPacketCycles=0; // explicit input cadence; zero retains the unpaced diagnostic pin source
   std::string exploratoryYpbprSignal, exploratoryVgaSignal;   // EXPLORATORY: run-time ypbpr-signal= / vga-signal= modes, for the summary
   std::string exploratoryHdmiSignal;   // EXPLORATORY: the --exploratory-hdmi-signal mode text, for the summary
+  std::string exploratoryHdmi2Signal;  // EXPLORATORY: cable on the HDMI2 connector (--exploratory-hdmi2-signal MODE / "hdmi-signal=2:MODE")
+  std::string exploratoryHdmi2Picture; // EXPLORATORY: BMP of the HDMI2 cable (empty = built-in picture)
   std::string exploratoryInputPicture;   // EXPLORATORY: BMP shown as the video of the generated input signal (empty = built-in picture)
   bool nativeColdBoot=false;   // native build only: with --native-cpu and no --load-state, start at the reset vector (recompiled boot ROM, native/tools/gen_boot.py)
   bool exploratoryAtvPicture=false;     // EXPLORATORY preview only: decoded PAL test picture as the video plane (needs --exploratory-atv-signal pal)
