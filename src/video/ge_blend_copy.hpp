@@ -14,6 +14,11 @@ namespace manta {
 // the source replaces the destination; (B2) the 0x09 -> 0x0C conversion keeps the 16-bit word unchanged; (B3) the original's height-5
 // programming (register 6F = destination height - 5, see 805241C4) leaves the last 5 destination rows unread: the model is accepted only
 // when copying those rows would not change the destination, so both readings give identical bytes.
+// (B5, opt-in pitchWrap) a copy whose rows run past the programmed pitch (source and/or destination) is addressed linearly
+// (address = base + y * pitch + x * 2, no clamp at the pitch), so a row's tail lands at the start of the next row. Seen when the
+// Input Source window's SOURCE,2,5,8,0 code opens Factory Setting: the GE kicks at 80526598 program clip right 0x35B (860 pixels)
+// on 856-pixel (pitch 0x6B0) surfaces. Accepted only when every destination byte that two rows both write receives the same value,
+// so the result does not depend on the order in which the hardware streams the rows.
 struct GeBlendCopy {
   using Reg = std::function<std::pair<uint16_t, uint16_t>(unsigned)>;
   using Read = std::function<std::vector<uint8_t>(uint32_t, size_t)>;
@@ -21,6 +26,7 @@ struct GeBlendCopy {
   uint32_t left = 0, top = 0, right = 0, bottom = 0;      // clipped destination rectangle (inclusive)
   uint32_t destLeft = 0, destTop = 0, srcX = 0, srcY = 0;
   uint32_t rows = 0, programmedRows = 0;
+  bool wrapped = false;                                   // B5 applied: a row runs past the source or destination pitch
   std::vector<std::vector<uint8_t>> sourceRows;           // bytes for every clipped destination row
   static uint32_t field(const Reg& reg, unsigned index) {
     auto [value, known] = reg(index);
@@ -32,7 +38,7 @@ struct GeBlendCopy {
   // allowSourceSnapshot = HYPOTHESIS B4: when the source range overlaps the destination, the copy behaves as if every source row were read before any destination write
   // (this decoder always reads all source rows first). The original ZUI's page-flip copy of the 1360x768 surface programs a 769-row clip (bottom 0x300 inclusive), so its last
   // source row aliases the first destination row. Real hardware may stream rows in order; unverified.
-  static GeBlendCopy decode(uint16_t command, const Reg& reg, const Read& read, bool fullHeight = false, bool allowSourceSnapshot = false) {
+  static GeBlendCopy decode(uint16_t command, const Reg& reg, const Read& read, bool fullHeight = false, bool allowSourceSnapshot = false, bool pitchWrap = false) {
     if (command != 0x0040) throw std::runtime_error("GE blend copy: not the plain command");
     if (field(reg, 0) != 0x0005) throw std::runtime_error("GE blend copy: control is not enable+blend");
     auto mode = reg(1);
@@ -60,9 +66,10 @@ struct GeBlendCopy {
     if (cl > cr || ct > cb || g.left > g.right || g.top > g.bottom) { g.left = 1; g.right = 0; return g; }
     uint64_t sEnd = uint64_t(g.source) + uint64_t(g.srcY + g.rows - 1) * g.sourcePitch + uint64_t(g.srcX + width) * 2;   // one past the last byte read
     uint64_t dEnd = uint64_t(g.destination) + uint64_t(g.bottom + 1) * g.destinationPitch + uint64_t(g.right + 1) * 2;
-    if (uint64_t(g.right + 1) * 2 > g.destinationPitch || uint64_t(g.srcX + width) * 2 > g.sourcePitch) throw std::runtime_error("GE blend copy exceeds programmed pitch");
+    g.wrapped = uint64_t(g.srcX + width) * 2 > g.sourcePitch || uint64_t(g.right + 1) * 2 > g.destinationPitch;
+    if (g.wrapped && !pitchWrap) throw std::runtime_error("GE blend copy exceeds programmed pitch");
     if (sEnd > 0x08000000 || dEnd > 0x08000000) throw std::runtime_error("GE blend copy range overflows MIU0");
-    uint64_t ss = g.source, de = g.destination + uint64_t(g.bottom + 1) * g.destinationPitch;
+    uint64_t ss = g.source, de = std::max<uint64_t>(g.destination + uint64_t(g.bottom + 1) * g.destinationPitch, dEnd - g.destinationPitch);
     uint64_t ds = g.destination + uint64_t(g.top) * g.destinationPitch, se = sEnd;
     if (ss < de && ds < se && !allowSourceSnapshot) throw std::runtime_error("GE blend copy overlapping ranges unsupported");
     uint32_t w = g.right - g.left + 1;
@@ -75,6 +82,18 @@ struct GeBlendCopy {
           if (current != bytes) throw std::runtime_error("GE blend copy: rows hidden by the height-5 quirk would change the destination; semantics unestablished");
         }
         g.sourceRows.push_back(std::move(bytes));
+    }
+    if (g.wrapped) {   // B5: rows that overlap after linear addressing must agree byte for byte (order independence)
+      const uint64_t base = uint64_t(g.top) * g.destinationPitch + g.left * 2, span = uint64_t(g.bottom - g.top) * g.destinationPitch + uint64_t(w) * 2;
+      std::vector<uint8_t> image(span), seen(span);
+      for (uint32_t y = 0; y < g.sourceRows.size(); ++y) {
+        const uint64_t at = uint64_t(g.top + y) * g.destinationPitch + g.left * 2 - base;
+        for (size_t k = 0; k < g.sourceRows[y].size(); ++k) {
+          if (seen[at + k] && image[at + k] != g.sourceRows[y][k])
+            throw std::runtime_error("GE blend copy exceeds programmed pitch; wrapped rows disagree, result would depend on row order");
+          image[at + k] = g.sourceRows[y][k]; seen[at + k] = 1;
+        }
+      }
     }
     return g;
   }
