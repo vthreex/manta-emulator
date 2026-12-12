@@ -1839,7 +1839,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
     }else if(candidateGeBitBlt && exploratoryGeBlendCopy && a==0x1f205180 && v==0x0040 && knownBits(a,2)==0xffff && [&]{
         try{
           copyPlan=GeBlendCopy::decode(0x0040,[&](unsigned index){auto address=0x1f205000+4*index;
-            return geRegPair(address);},dramRead,exploratoryGeHeight5Full,exploratoryGeCopySnapshot);
+            return geRegPair(address);},dramRead,exploratoryGeHeight5Full,exploratoryGeCopySnapshot,exploratoryGePitchWrap);
           return true;
         }catch(const std::exception& error){copyRefusal_=error.what();return false;}
       }()){
@@ -1874,11 +1874,12 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
           geBlendCopyLog.push_back("{\"index\":"+std::to_string(geBlendCopies+1)+",\"source\":"+std::to_string(g.source)+",\"destination\":"+std::to_string(g.destination)+
             ",\"src_xy\":["+std::to_string(g.srcX)+","+std::to_string(g.srcY)+"],\"dest_rect\":["+std::to_string(g.left)+","+std::to_string(g.top)+","+std::to_string(g.right)+","+std::to_string(g.bottom)+
             "],\"changed_words\":"+std::to_string(changed)+",\"non_black_words\":"+std::to_string(nonBlack)+",\"fb1_sha256\":\""+fb1+"\",\"fb2_sha256\":\""+fb2+"\"}");
-        ++geBlendCopies;
+        ++geBlendCopies;if(g.wrapped)++geBlendCopyPitchWraps;
         auto count=g.left>g.right?0u:(g.right-g.left+1)*(g.bottom-g.top+1);
         geBlendCopyPixels+=count;
         event("exploratory_ge_blend_copy_retired",g.destination,g.destinationPitch,count,
-          "EXPLORATORY, NOT TITANIA4-VERIFIED: ARGB1555->C copy with blend coefficient ONE read as replace (reg 11 low byte 0 = ONE, Marlon numbering); word unchanged; hidden height-5 rows verified to leave the destination unchanged");
+          "EXPLORATORY, NOT TITANIA4-VERIFIED: ARGB1555->C copy with blend coefficient ONE read as replace (reg 11 low byte 0 = ONE, Marlon numbering); word unchanged; hidden height-5 rows verified to leave the destination unchanged"+
+          std::string(g.wrapped?"; HYPOTHESIS B5: rectangle ends past the destination pitch, row tails written linearly into the next row":""));
       };
     }else if(candidateGeBitBlt && exploratoryGeUniformStretch>=0 && a==0x1f205180 && (v==0x8040 || v==0xc040)){
       if(knownBits(a,2)!=0xffff)throw std::runtime_error("GE command contains unknown bits");

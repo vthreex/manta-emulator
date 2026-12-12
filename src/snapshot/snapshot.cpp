@@ -587,6 +587,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if(t=="--exploratory-gop-palette-dma") { riu_.exploratoryGopPaletteDma=true;continue; }
     if (t.rfind("--", 0) != 0) continue;   // a value token, consumed with its option below
     if (t == "--exploratory-provenance-extensions" || t == "--trace-instructions" || t == "--exploratory-ge-line") continue;
+    if (t == "--exploratory-ge-pitch-wrap") continue;   // stateless decode rule (HYPOTHESIS B5), set from the options; its counter starts at 0 after a restore
     // Coprocessor / JPD / FIQ / YUV-stretch / zero-unknown diagnostics: all read at run time, none has state in the snapshot (the coprocessor model refuses a snapshot taken
     // after the guest released the core).
     if (t == "--exploratory-copro" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||

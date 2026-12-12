@@ -39,6 +39,8 @@ Incremental rebuilds after `build/` is configured (never relink while an emulato
 ninja -C build manta manta_native_full sunplus_run core_tests
 ```
 
+Build speed: if `ccache` is on `PATH`, `tools/bootstrap.ps1` and the Android Gradle build put it in front of the compilers automatically (`MANTA_NO_CCACHE=1` / `-PmantaCcache=false` turn it off), and `bootstrap.ps1` skips the pip tool install when the pinned set is already in `build/.deps`. CI shares its build steps through `.github/actions/mingw-build` and `.github/actions/build-apk`, which cache `build/.deps`, ccache and Gradle.
+
 Run native unit tests (no firmware image needed):
 
 ```powershell

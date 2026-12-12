@@ -2913,6 +2913,39 @@ void hypothesisKindTests(){
     rejects([&]{q.write(0x1f204150,2,0x0003,0x8053a358,0xffff,2);});
   }
 }
+// HYPOTHESIS B5 (--exploratory-ge-pitch-wrap): blend-copy rows past the programmed pitch are addressed linearly,
+// accepted only when overlapping row bytes agree (Factory Setting opened by SOURCE 2 5 8 0 on the LCD4214).
+void gePitchWrapTests(){
+  std::vector<uint8_t> mem(0x10000);
+  for(size_t i=0;i<mem.size();++i)mem[i]=uint8_t(i*7+3);
+  auto read=[&](uint32_t a,size_t n){return std::vector<uint8_t>(mem.begin()+a,mem.begin()+a+n);};
+  auto plan=[&](uint32_t srcPitch,uint32_t dstPitch,uint32_t x0,uint32_t x1,uint32_t sx,uint32_t clipR,bool wrap){
+    std::map<unsigned,uint16_t> r{{0,5},{1,1},{0x11,0xff00},{0x34,0x0c09},{0x59,0x40},{0x64,0x1000},{0x65,0x1000},
+      {0x20,0x1000},{0x21,0},{0x26,0x8000},{0x27,0},{0x30,uint16_t(srcPitch)},{0x33,uint16_t(dstPitch)},
+      {0x68,uint16_t(x0)},{0x69,1},{0x6a,uint16_t(x1)},{0x6b,4},{0x6c,uint16_t(sx)},{0x6d,1},{0x6e,uint16_t(x1-x0+1)},{0x6f,4},
+      {0x55,0},{0x56,uint16_t(clipR)},{0x57,0},{0x58,100}};
+    return manta::GeBlendCopy::decode(0x40,[&](unsigned i){auto it=r.find(i);return std::pair<uint16_t,uint16_t>(it==r.end()?0:it->second,0xffff);},read,false,false,wrap);
+  };
+  auto writable=[](uint32_t,size_t){return true;};
+  auto write=[&](uint32_t a,std::span<const uint8_t> b){std::copy(b.begin(),b.end(),mem.begin()+a);};
+  // Destination rows 3..9 on an 8-pixel (16-byte) surface: the last two pixels run into the next row, left of its own write.
+  rejects([&]{plan(32,16,3,9,0,9,false);});
+  auto g=plan(32,16,3,9,0,9,true);
+  require(g.wrapped,"B5 marks a destination row past the pitch as wrapped");
+  g.execute(writable,write);
+  require(std::equal(mem.begin()+0x8000+2*16+0,mem.begin()+0x8000+2*16+4,mem.begin()+0x1000+1*32+10),
+    "B5: the row tail lands at the start of the next destination row (linear address)");
+  require(std::equal(mem.begin()+0x8000+1*16+6,mem.begin()+0x8000+1*16+16,mem.begin()+0x1000+1*32),
+    "B5: the in-pitch part of the row is the source row");
+  // Rows wider than the pitch overlap; with different source and destination pitches the overlapping bytes disagree: refused.
+  rejects([&]{plan(64,16,1,9,0,9,true);});
+  // Same pitch and congruent offsets (the factory window copied back to its own layout): overlapping bytes agree, accepted.
+  auto same=plan(16,16,1,9,1,9,true);
+  require(same.wrapped && same.sourceRows.size()==4,"B5 accepts order-independent overlapping rows");
+  // A copy inside the pitch is unchanged by the option.
+  require(!plan(32,16,1,6,0,9,true).wrapped,"B5 does not touch copies inside the pitch");
+}
+
 void i2GlyphAlphaTests(){
   // Register file of a real glyph request (captured from the original ZUI font renderer); blend coefficient in register 11 low byte.
   auto make=[](uint16_t reg11,uint16_t reg13){
@@ -2935,6 +2968,7 @@ void i2GlyphAlphaTests(){
 int main() {
   try {
     i2GlyphAlphaTests();
+    gePitchWrapTests();
     autoPhaseTests();
     hypothesisKindTests();
     {

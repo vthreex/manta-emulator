@@ -140,6 +140,7 @@
   "--exploratory-pm-ir-rpt-latch",
   "--exploratory-ge-nearest-stretch",
   "--exploratory-ge-copy-snapshot",
+  "--exploratory-ge-pitch-wrap",
   "--diagnostic-riu-zero-unknown-reads",
   "--exploratory-avd-no-hsync",
   "--diagnostic-htotal-branch-join",
@@ -220,7 +221,7 @@
   "state.snap": 27430694,
   "files/ir-keymap.tsv": 7884,
   "files/sar-keymap.tsv": 1313,
-  "manta.wasm": 40530122,
+  "manta.wasm": 40574055,
   "files/dtv.ts": 1954448
  },
  "versions": {
@@ -230,8 +231,8 @@
   "state.snap": "21c632a059a7",
   "files/ir-keymap.tsv": "7a5aba2a8dbb",
   "files/sar-keymap.tsv": "2306b2d48ac3",
-  "manta.wasm": "a0978de36231",
-  "manta.js": "bbae878f8c59",
+  "manta.wasm": "ec54c288d07b",
+  "manta.js": "ffb4115232dc",
   "worker.js": "9e8b7358ea4b",
   "files/dtv.ts": "a975c70d9caa"
  },

@@ -280,6 +280,10 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     if(!o.exploratoryGeBlendCopy)throw std::runtime_error("copy-snapshot hypothesis requires an exploratory blend-copy model");
     riu_.exploratoryGeCopySnapshot=true;
   }
+  if(o.exploratoryGePitchWrap){
+    if(!o.exploratoryGeBlendCopy)throw std::runtime_error("pitch-wrap hypothesis requires an exploratory blend-copy model");
+    riu_.exploratoryGePitchWrap=true;
+  }
   if(o.exploratoryGeHeight5Full){
     if(!o.exploratoryGeBlendCopy && !o.exploratoryGeI2Glyph)throw std::runtime_error("height-5 full-copy hypothesis requires an exploratory blend-copy or I2 glyph model");
     riu_.exploratoryGeHeight5Full=true;
@@ -3514,7 +3518,7 @@ void Msd309Machine::publishPreview() const {
       blue=false;why="setting: guest Blue Screen setting unreadable -> black";
       constexpr uint32_t setting=0x006fbd85;
       constexpr uint32_t inputSrcAddr=0x006f8f8c;
-      if(flash_.stockDigest()=="471e1f1c284e3c0fc9af68be0d8a79d0d635e0a1cca31066cd1e6df91e406d83" && dramBacking_.size()>setting && !preservedBits_.memoryUnknown(setting) && !unknownObservations_.bytes().contains(setting)){
+      if(flash_.stockCode() && dramBacking_.size()>setting && !preservedBits_.memoryUnknown(setting) && !unknownObservations_.bytes().contains(setting)){
         uint32_t srcType=0;
         if(dramBacking_.size()>=inputSrcAddr+4) std::memcpy(&srcType, dramBacking_.data()+inputSrcAddr, 4);
         if(srcType==34u || srcType==36u){
@@ -3952,6 +3956,7 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryGeCopySnapshot)s<<",\n  \"exploratory_ge_copy_snapshot\": true";
   if(options_.exploratoryGeHeight5Full)s<<",\n  \"exploratory_ge_height5_full_copy\": true";
+  if(options_.exploratoryGePitchWrap)s<<",\n  \"exploratory_ge_pitch_wrap\": true,\n  \"ge_blend_copy_pitch_wraps\": "<<riu_.geBlendCopyPitchWraps;
   if(options_.exploratoryGeBlendCopy)s<<",\n  \"exploratory_ge_blend_copy\": true,\n  \"ge_blend_copies_retired\": "<<riu_.geBlendCopies<<",\n  \"ge_blend_copy_pixels_written\": "<<riu_.geBlendCopyPixels;
   if(options_.exploratoryGeI2Glyph)s<<",\n  \"exploratory_ge_i2_glyph\": true,\n  \"ge_i2_glyphs_retired\": "<<riu_.geI2Glyphs<<",\n  \"ge_i2_glyph_pixels_written\": "<<riu_.geI2GlyphPixels;
   if(options_.diagnosticVifCrLock>=0)s<<",\n  \"diagnostic_vif_cr_lock\": "<<options_.diagnosticVifCrLock;

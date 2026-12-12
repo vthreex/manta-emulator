@@ -24,7 +24,7 @@ FROZEN = getattr(sys, 'frozen', False)
 def find_repo_root():
     here = Path(sys.executable).resolve() if FROZEN else Path(__file__).resolve()
     for p in [here.parent] + list(here.parents):
-        if (p / 'work' / 'firmware-original.bin').exists():
+        if (p / 'work' / 'firmware-original.bin').exists() or (p / 'firmware' / 'manta-lcd4214-original.bin').exists():
             return p
     if FROZEN and (here.parent / 'bin').is_dir():   # installed by MantaEmulator-Setup: <app>/MantaControl.exe + <app>/bin/*.exe
         return here.parent
@@ -36,6 +36,28 @@ PKG = Path(getattr(sys, '_MEIPASS', '')) if FROZEN else Path(__file__).resolve()
 ORIGINAL_SHA256 = None        # computed lazily from work/firmware-original.bin (full 8 MB image)
 ORIGINAL_CODE_SHA256 = None   # first 0x161258 bytes (boot ROM + stage2 + compressed runtime) — matches native_runner.cpp codeMismatch()
 NATIVE_CODE_END = 0x161258
+# SHA-256 of the verified Manta LCD4214 dump (firmware/README.md); used when no reference image is on disk
+LCD4214_SHA256 = 'd60645b549a456d4193e7b8bf16fc892118cba9489dcabf74848336f6f1030e9'
+
+
+def original_firmware():
+    """The verified original LCD4214 dump (reference for the stock SHA-256 and the recompiled code region)."""
+    for p in (REPO / 'work' / 'firmware-original.bin', REPO / 'firmware' / 'manta-lcd4214-original.bin',
+              PKG / 'firmware' / 'manta-lcd4214-original.bin'):
+        if p.is_file():
+            return str(p)
+    return ''
+
+
+def default_firmware():
+    """The image the Manta LCD4214 board boots by default: work/firmware-original.bin (developer checkout), else the preset image
+    (stock code + firmware-written channel database, firmware/manta-lcd4214-preset.bin) next to the app or in the repository,
+    else the original dump."""
+    for p in (REPO / 'work' / 'firmware-original.bin', REPO / 'firmware' / 'manta-lcd4214-preset.bin',
+              PKG / 'firmware' / 'manta-lcd4214-preset.bin'):
+        if p.is_file():
+            return str(p)
+    return original_firmware() or str(REPO / 'work' / 'firmware-original.bin')
 
 
 def sha256_file(path):
@@ -62,17 +84,33 @@ def sha256_prefix(path, length):
 def original_sha():
     global ORIGINAL_SHA256
     if ORIGINAL_SHA256 is None:
-        p = REPO / 'work' / 'firmware-original.bin'
-        ORIGINAL_SHA256 = sha256_file(p) if p.exists() else ''
+        p = original_firmware()
+        ORIGINAL_SHA256 = sha256_file(p) if p else LCD4214_SHA256
     return ORIGINAL_SHA256
 
 
 def original_code_sha():
     global ORIGINAL_CODE_SHA256
     if ORIGINAL_CODE_SHA256 is None:
-        p = REPO / 'work' / 'firmware-original.bin'
-        ORIGINAL_CODE_SHA256 = sha256_prefix(p, NATIVE_CODE_END) if p.exists() else ''
+        p = original_firmware()
+        ORIGINAL_CODE_SHA256 = sha256_prefix(p, NATIVE_CODE_END) if p else ''
     return ORIGINAL_CODE_SHA256
+
+
+def settings_image_of_original(path):
+    """True for a settings image of the stock LCD4214 firmware (e.g. firmware/manta-lcd4214-preset.bin): every byte below the firmware's own
+    settings/channel database (0x7C0000) and the 16-byte trailer equal the stock image. The emulator accepts it as stock code (src/storage/flash.cpp)."""
+    try:
+        if Path(path).stat().st_size != 0x800010:
+            return False
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            h.update(f.read(0x7C0000))
+            f.seek(0x800000)
+            h.update(f.read())
+        return h.hexdigest() == '9bd7463a8d062014ab07591b1e4f8278ad82c68430601106afdba6147c86e838'
+    except OSError:
+        return False
 
 
 def code_matches_original(path):
@@ -106,12 +144,12 @@ def binary_capabilities(exe_path):
             '--frontend-shm', '--native-cpu', '--native-cold-boot', '--exploratory-dtv-demod', '--exploratory-pll-tuner',
             '--exploratory-ge-line', '--exploratory-bdma-crc-miu', '--exploratory-bdma-mem-copy',
             '--exploratory-fast-jit', '--exploratory-video-plane', '--exploratory-menu-no-autoexit',
-            '--exploratory-skip-zui-timers',
+            '--exploratory-skip-zui-timers', '--no-audio-out',
             '--exploratory-provenance-extensions', '--load-state-allow-extra-options',
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
-            '--exploratory-source-sound',
+            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -198,6 +236,8 @@ class Settings:
     bringup: bool = False               # legacy bool (superseded by bringup_profile)
     bringup_profile: str = 'manta'      # manta (clean, no BP flags) | blaupunkt (OKbin bring-up flags) | none
     remote_mode: str = 'keys'
+    audio_out: bool = True              # play the emulator's sound on this PC (off: --no-audio-out)
+    source_sounds: dict = field(default_factory=dict)   # source id -> 'tone' or a WAV/MP3 path, for source-sound= (EXPLORATORY)
     theme: str = 'system'               # control centre look: system (follow Windows) | light | dark
     show_remote: bool = True            # remote side sheet on the TV page
     board: str = 'manta'                # manta | blaupunkt (see BOARDS)
@@ -225,8 +265,35 @@ class Settings:
                 s.bringup_profile = 'blaupunkt' if s.board == 'blaupunkt' else 'manta'
         except Exception:
             pass
+        s.sanitize()
         s.emulator = best_emulator(s.emulator)
         return s
+
+    def sanitize(self):
+        """Drop what does not exist on this PC (settings copied from another install or a developer checkout): an unknown board or a
+        board whose image cannot be found falls back to the Manta LCD4214, missing firmware/snapshot/emulator paths to the defaults."""
+        if self.board not in BOARDS or (self.board != 'manta' and not (self.firmware and Path(self.firmware).is_file()) and not board_image(self.board)):
+            self.board = 'manta'
+            for k, v in board_preset('manta').items():
+                setattr(self, k, v)
+        if self.firmware and not Path(self.firmware).is_file():
+            self.firmware = '' if self.board == 'manta' else board_image(self.board)
+        if self.snapshot and not Path(self.snapshot).is_file():
+            self.snapshot = ''
+        if self.emulator and not Path(self.emulator).is_file():
+            self.emulator = ''
+        if FROZEN and self.emulator:      # installed app: always its own bin/ (an old checkout's emulator may still exist on this PC)
+            try:
+                Path(self.emulator).resolve().relative_to(REPO.resolve())
+            except ValueError:
+                self.emulator = ''
+        if self.nvram and not Path(self.nvram).is_file():
+            self.nvram = ''
+        self.board_state = {b: v for b, v in (self.board_state or {}).items()
+                            if b in BOARDS and not (v.get('firmware') and not Path(v['firmware']).is_file())}
+        self.source_sounds = {k: v for k, v in (self.source_sounds or {}).items() if v == 'tone' or Path(v).is_file()}
+        if self.board == 'manta' and self.start_mode == 'snapshot' and not Path(self.snapshot or default_snapshot(self)).is_file():
+            self.start_mode = 'cold'      # no saved states shipped with this copy: boot from reset (native engine)
 
 
 FRAME_FPS = {'smooth': 30, 'normal': 20, 'economy': 12, 'minimal': 5}
@@ -367,6 +434,31 @@ def sunplus_unpack_kernel(flash_path, board='sunplus_manta'):
     return ''
 
 
+# Opaque-read policies the profile names relative to the working directory (REPO), and the copies shipped in configs/ for a copy
+# (installed app, fresh checkout) that does not have them there. Without the file the emulator stops at the first matching read
+# ("unmodeled MMIO read"), e.g. on the AFEC reads of a source switch.
+POLICY_FALLBACKS = {
+    'outputs/manta-emulator/configs/diagnostics/opaque-afec-indirect-port.tsv': ('configs/diagnostics/opaque-afec-indirect-port.tsv',),
+    'work/pm-ir-fifo-replay-policy.tsv': ('site/live/files/pm-ir-fifo-replay-policy.tsv', 'configs/diagnostics/pm-ir-fifo-replay-policy.tsv'),
+}
+
+
+def resolve_policy_paths(args):
+    out = list(args)
+    for i, a in enumerate(out[:-1]):
+        if a != '--opaque-read-policy' or (REPO / out[i + 1]).is_file():
+            continue
+        for rel in POLICY_FALLBACKS.get(out[i + 1], ()):
+            for base in (PKG, REPO):
+                if (base / rel).is_file():
+                    out[i + 1] = (base / rel).as_posix()
+                    break
+            else:
+                continue
+            break
+    return out
+
+
 def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True):
     """Returns (program, args). Supports MStar MSD309 (Manta/Blaupunkt) and Sunplus SPHE8600 (LED4202/Shivaki)."""
     if st.board in ('sunplus_manta', 'sunplus_shivaki'):
@@ -418,6 +510,9 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
     # Only append optional exploratory flags that the target binary actually supports
     if '--exploratory-ge-line' in caps and '--exploratory-ge-line' not in args:
         args.append('--exploratory-ge-line')
+    # HYPOTHESIS B5 (EXPLORATORY): Factory Setting opened from the Input Source window (SOURCE 2 5 8 0) copies rows past the pitch.
+    if '--exploratory-ge-pitch-wrap' in caps and '--exploratory-ge-blend-copy' in args and '--exploratory-ge-pitch-wrap' not in args:
+        args.append('--exploratory-ge-pitch-wrap')
     if '--exploratory-bdma-crc-miu' in caps and '--exploratory-bdma-crc-miu' not in args:
         args.append('--exploratory-bdma-crc-miu')
     if '--exploratory-bdma-mem-copy' in caps and '--exploratory-bdma-mem-copy' not in args:
@@ -438,10 +533,15 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
             if use_real_copro and h.startswith(('1f206700:', '1f206728:', '1f206729:')):
                 continue
             args += ['--exploratory-mmio-bits', h]
-    fw = st.firmware or str(REPO / 'work' / 'firmware-original.bin')
+    fw = st.firmware or default_firmware()
     args = ['--firmware', fw] + args
+    if st.board == 'manta' and '--ir-keymap' not in args and (PKG / 'configs' / 'input' / 'ir-keymap.tsv').is_file():
+        # The emulator only finds its default key map relative to its working directory (configs/input/ir-keymap.tsv), which the
+        # installed app does not have: without it every function that is not built in (SOURCE_AV1, SOURCE_HDMI1 ...) is undeliverable.
+        args += ['--ir-keymap', (PKG / 'configs' / 'input' / 'ir-keymap.tsv').as_posix()]
+    args = resolve_policy_paths(args)
     try:
-        if sha256_file(fw) != original_sha():
+        if sha256_file(fw) != original_sha() and not settings_image_of_original(fw):
             args.append('--unverified-firmware')
             bp_mode = st.bringup_profile or ('blaupunkt' if st.board == 'blaupunkt' else 'manta')
             if bp_mode == 'manta':
@@ -530,6 +630,8 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
             args += ['--exploratory-skip-zui-timers']
     if st.nvram:
         args += ['--nvram', st.nvram]
+    if not st.audio_out and '--no-audio-out' in caps:
+        args.append('--no-audio-out')   # sound off on this PC (the firmware still runs its audio path)
     args += ['--max-instructions', str(int(st.budget_billions * 1e9)), '--preview-interval-log2', '18', '--preview-max-fps', str(FRAME_FPS.get(st.frame_rate, 20)),
              '--frontend-shm', shm_name]
     if st.extra_args.strip():
@@ -565,6 +667,7 @@ BOARDS = {
             'work/sunplus-led4202/Manta_en_country1.bin',
             'work/sunplus-led4202/Manta_LED4202_CV9202H-A39_25Q32FV.bin',
             'outputs/manta-emulator/firmware/sunplus-manta-led4202-cv9202h.bin',
+            'firmware/sunplus-manta-led4202-cv9202h.bin',
         ],
         'preset': {'start_mode': 'cold', 'snapshot': '', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
                    'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup_profile': 'none', 'fast_jit': False, 'boot_logo': True},
@@ -576,6 +679,7 @@ BOARDS = {
         'image_candidates': [
             'work/sunplus-stv/STV-24LED14.BIN',
             'outputs/manta-emulator/firmware/sunplus-shivaki-stv-24led14.bin',
+            'firmware/sunplus-shivaki-stv-24led14.bin',
         ],
         'preset': {'start_mode': 'cold', 'snapshot': '', 'engine': 'interpreter', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128,
                    'pm51_divider': 32, 'or1k_divider': 128, 'budget_billions': 0.0, 'bringup_profile': 'none', 'fast_jit': False, 'boot_logo': True},

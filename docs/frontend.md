@@ -15,6 +15,11 @@ settings you choose, starts the emulator with `--frontend-shm` (protocol: `front
   line inputs HDMI 2 / AV 1 / AV 2 / S-Video / SCART / YPbPr / VGA with the same runtime functions as the Android app, antenna, DTV, direct source keys, live preview),
   Machine, Flags, Hardware, Log and About (version, Check for updates via `frontend/updater.py`). Light / dark / follow-Windows theme, same palette as the Android app.
   All signal models on Inputs are EXPLORATORY and labelled so.
+* **Sound**: Machine → Sound switches the PC's sound output (`--no-audio-out` when off); Inputs → Sound sets a WAV/MP3 or 1 kHz tone per source
+  (`source-sound=`, docs/source-sound-model.md, EXPLORATORY). DTV sound uses `--exploratory-dtv-audio` when the binary has it.
+* **Defaults / settings**: the default board is the Manta LCD4214 (`work/firmware-original.bin`, else `firmware/manta-lcd4214-original.bin`); with no
+  saved state on disk it cold boots. Saved paths that do not exist on this PC fall back to the defaults, and the installed app keeps its own
+  `%APPDATA%\MantaEmulator\settings-app.json` and always uses its own `bin\` emulator.
 * Pause/resume (Ctrl+P), screenshot (Ctrl+S) / copy (Ctrl+Shift+C), full screen with only the picture (F11), Ctrl+1..7 switch pages, always on top, scale modes and
   machine profiles (the ⋮ menu in the TV page's app bar).
 

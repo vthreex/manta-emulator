@@ -48,7 +48,7 @@ Method: scan the ZUI key-handler region `804A0000..80500000` for digit-only 16-b
 | `8202` | `804CB858` (buffer `806D7DD8`) | all menu windows incl. the Lock password dialog | posts command `0x18` -> Factory Setting (OSD `0x12`) | works in the menu and inside the Lock System password dialog (OSDs `1, 0x12`) |
 | `4578` | `804CB850` | same | posts `0x345` -> Hotel Menu (OSD `0x1D`) | works (existing regression) |
 | `9999` | `804C11A8` (buffer `806D7DB0`) | handler of **OSD `0x12` = the Factory Setting window itself** (`804C1150`) | posts `804A0460(0x24, 1)` | typed inside Factory Setting: the buffer reaches `0x9999`, no visible change and no new OSD; the command `0x24` target is not identified |
-| `2580` | `804C50CC` (buffer `806D7DC4`) | handler `804C5060` of **OSD `8`** (reached only from state 0 of the UI-wrapper state machine `804A3E50`, called from `80476240`) | `804C5370` -> `804C4AE8(0x18)` = the same command that opens Factory Setting | OSD 8 never appears in the NO SIGNAL / menu states, so it could not be exercised; typed elsewhere it only fills the global launch buffer |
+| `2580` | `804C50CC` (buffer `806D7DC4`) | handler `804C5060` of **OSD `8`** = the **Input Source** window (SOURCE key) | `804C5370` -> `804C4AE8(0x18)` = the same command that opens Factory Setting | **works (2026-12-12)**: SOURCE, 2, 5, 8, 0 opens Factory Setting. It used to stop the emulator (see below) |
 | `2588` | `804C50D8` | OSD 8 | `804C4AE8(0x19)` (a second service command, not identified) | same |
 Other digit-looking constants in that region are timeouts (`0x1388`, `0x1770`, `0x7530`, `0x2710`, `0x5460`), not codes.
 Lock-password dialog: `0000`, `1234`, `2580`, `2588`, `8888`, `9999` were typed after OK on Lock System; none produced a different OSD. Whether one is accepted depends on the stored password (not located).
@@ -60,3 +60,16 @@ Lock-password dialog: `0000`, `1234`, `2580`, `2588`, `8888`, `9999` were typed 
 * With a stick the original prints `File size: 0x00080000; Flash size: 0x007E0000; Download Buffer Addr: 0x01890000 ...` and `Copying image from USB to DRAM`. It then programs BDMA `0x330` (MIU0 source -> CRC32, poly `04C11DB7`), which strict mode stops on.
 * `--exploratory-bdma-crc-miu` (opt-in, mode `0x330` inferred from the field layout of `0x335`/`0x3035`, not verified) models it; the run then continues 2.3B dispatches without a stop but never reaches the CRC verdict (still inside the image copy). Needs stick-side transfers checked next.
 * Reproduce: `work/usbtrace.py` (snapshot `factory-menu.snap`, 8 x DOWN, RIGHT, RIGHT, stick image via `--exploratory-usb-pendrive`, plus the `1f203d98/9d` and `1f203fe1/225dd8/225cbc` mmio-bit flags of the factory launcher).
+
+## SOURCE 2 5 8 0 crash and the pitch-wrap hypothesis (2026-12-12)
+Typing 2 5 8 0 in the Input Source window (SOURCE) makes the firmware open Factory Setting with a short slide: the GE kicks at `80526598`
+blend-copy the window between two offscreen surfaces whose pitch is `0x6B0` (856 ARGB1555 pixels) while the clip rectangle runs to x = `0x35B`
+(860 pixels). The rows therefore end past the programmed pitch, the exploratory blend-copy model refused it, and the strict GE BitBlt model
+stopped the run with `GE BitBlt requires enabled plain copy; transforms/blending/keying unsupported` (that was the "crash").
+
+`--exploratory-ge-pitch-wrap` (HYPOTHESIS B5, EXPLORATORY, NOT TITANIA4-VERIFIED, requires `--exploratory-ge-blend-copy`) addresses such a copy
+linearly (`base + y * pitch + x * 2`, no clamp at the pitch), so a row's tail lands at the start of the next row. It is accepted only when every
+destination byte written by two rows gets the same value, so the result does not depend on the order the hardware streams rows in; everything
+else is refused as before. Runs report `exploratory_ge_pitch_wrap` and `ge_blend_copy_pitch_wraps` in the summary. The desktop control centre,
+browser profile (`site/live/config.json`) and Android app enable it. Verified from `site/live/state.snap` with the Unicorn engine on Linux:
+SOURCE, 2, 5, 8, 0 opens Factory Setting (64 wrapped copies during the slide, no stop). Unit test: `gePitchWrapTests` in `tests/core_tests.cpp`.

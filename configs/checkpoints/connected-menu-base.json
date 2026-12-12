@@ -149,6 +149,7 @@
   "1f204a3d:10:10",
   "--exploratory-pm-ir-rpt-latch",
   "--exploratory-ge-nearest-stretch",
-  "--exploratory-ge-copy-snapshot"
+  "--exploratory-ge-copy-snapshot",
+  "--exploratory-ge-pitch-wrap"
  ]
 }

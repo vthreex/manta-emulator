@@ -23,8 +23,17 @@ Flash::Flash(std::vector<uint8_t> b) : stock_(std::move(b)) {
 Flash Flash::loadOriginal(const std::filesystem::path &p) {
   auto b = readFile(p);
   auto hash = sha256(b);
+  // A settings image of the stock firmware is accepted too: every byte below the settings area (0x7C0000: the firmware's own channel/settings
+  // database, written by its SPI NOR routine) and the 16-byte trailer equal the stock image, so the code and the board model are the stock
+  // ones; only what the firmware itself stores in its database differs (e.g. firmware/manta-lcd4214-preset.bin, made by driving the stock
+  // firmware's own menus in the emulator: docs/firmware-preset.md).
+  auto stockCode = [&] {
+    std::vector<uint8_t> c(b.begin(), b.begin() + 0x7C0000);
+    c.insert(c.end(), b.begin() + 0x800000, b.end());
+    return sha256(c) == "9bd7463a8d062014ab07591b1e4f8278ad82c68430601106afdba6147c86e838";
+  };
   if (b.size() != 0x800010 ||
-      hash != "d60645b549a456d4193e7b8bf16fc892118cba9489dcabf74848336f6f1030e9")
+      (hash != "d60645b549a456d4193e7b8bf16fc892118cba9489dcabf74848336f6f1030e9" && !stockCode()))
     throw std::runtime_error("Firmware SHA256/size mismatch; this board model is sample-specific");
   b.resize(0x800000);
   return Flash(std::move(b));
@@ -98,6 +107,12 @@ std::string Flash::overlayDigest() const {
 }
 // The stock image is only set by the constructor and never modified, so its digest is computed once (it is asked for on every composed preview frame).
 std::string Flash::stockDigest() const { if (stockDigest_.empty()) stockDigest_ = sha256(stock_); return stockDigest_; }
+bool Flash::stockCode() const {
+  if (stockCode_ < 0)
+    stockCode_ = stock_.size() == 0x800000 &&
+                 sha256(std::span<const uint8_t>(stock_).first(0x7C0000)) == "dab54e6479cf4e3b439d21bbee276018e71a852d28e30dccda6491c45b47fe3d";
+  return stockCode_ != 0;
+}
 static void u32(std::vector<uint8_t> &b, uint32_t x) {
   for (int i = 0; i < 4; ++i)
     b.push_back(uint8_t(x >> (8 * i)));

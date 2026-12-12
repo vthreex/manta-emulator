@@ -11,6 +11,7 @@ class Flash {
   friend void ioClass(snap::Ar&, Flash&);
   std::vector<uint8_t> stock_;
   mutable std::string stockDigest_;   // cache of sha256(stock_)
+  mutable int stockCode_ = -1;        // cache of stockCode()
   std::map<uint32_t, std::array<uint8_t, 4096>> sectors_;
   bool wel_ = false;
   bool protected_ = false;
@@ -37,6 +38,10 @@ public:
   size_t overlaySectors() const { return sectors_.size(); }
   std::string overlayDigest() const;   // SHA-256 over (sector index, 4096 bytes) of every modified sector
   std::string stockDigest() const;
+  // True when every byte below the firmware's settings area (0x7C0000) equals the verified stock LCD4214 image: the stock image itself, or a
+  // settings image of it (its own channel/settings database differs, e.g. firmware/manta-lcd4214-preset.bin). Guest RAM addresses derived from
+  // the stock code then hold.
+  bool stockCode() const;
   void saveOverlay(const std::filesystem::path &path) const;
   void loadOverlay(const std::filesystem::path &path);
 };
