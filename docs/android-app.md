@@ -24,7 +24,7 @@ python3 android/tools/prepare_gen.py          # once; ~3 s
 cd android && ./gradlew assembleRelease       # app/build/outputs/apk/release/app-release.apk (~4 min on 4 cores)
 ```
 Needs JDK 17+, Python 3, the Android SDK (platform 36), NDK 27.2.12479018 and CMake 3.22.1. `.github/workflows/android.yml` does the same and
-uploads the APK as a workflow artifact. Builds are signed with `android/test-signing.jks` (password `manta-test`): a shared **test** key so
+uploads the APK as a workflow artifact; the Release workflow builds it too and attaches it to every release as `manta-tv-v<version>-android-arm64.apk`. Builds are signed with `android/test-signing.jks` (password `manta-test`): a shared **test** key so
 updates install over each other; it is not a release identity.
 
 Host check without a phone (same calls the app makes through JNI):

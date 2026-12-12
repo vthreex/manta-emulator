@@ -1,17 +1,28 @@
 name: Release
 # Releases happen on their own: bump the version in VERSION (e.g. 1.2.0) and merge to master, and this builds the Windows emulator, runs the
 # tests and publishes release v<VERSION>. Pushing a tag like v1.2.0, or running it by hand with a tag name, still works too.
-# The package contains no firmware images: bring your own dump (see firmware/README.md).
+# Windows ships as ONE file, MantaEmulator-Setup-v<VERSION>.exe (Inno Setup, per-user, no admin): the Qt Control Centre + emulator
+# binaries. Once installed the app checks GitHub Releases on start-up and updates itself (frontend/updater.py). It contains no
+# firmware images: bring your own dump (see firmware/README.md).
+# Pull requests that touch the installer build it and the APK as workflow artifacts without publishing anything.
+# The Android APK is attached too (built in parallel, uploaded once the Windows job has created the release). Like the Android app
+# workflow artifact and the GitHub Pages live build, the APK carries the recompiled firmware and the live save state.
 on:
   push:
     tags: ['v*']
     branches: [master]
     paths: ['VERSION']
+  pull_request:
+    paths: ['tools/windows/**', 'frontend/**', '.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag to create, e.g. v1.2.0'
         required: true
+      publish:
+        description: 'Publish the release (off: only build the installer as a workflow artifact)'
+        type: boolean
+        default: true
 permissions:
   contents: write
 jobs:
@@ -48,23 +59,41 @@ jobs:
       - name: Build and run the native tests
         shell: pwsh
         run: ./tools/bootstrap.ps1 -Targets manta,sunplus_run,core_tests
-      - name: Package
+      - name: Install the app's Python packages
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check PySide6 pyinstaller
+      - name: Build the installer
         shell: pwsh
         run: |
-          $pkg = "manta-emulator-$env:TAG-windows-x64"
-          New-Item -ItemType Directory -Force "$pkg/bin", "$pkg/licenses", "$pkg/source" | Out-Null
-          foreach ($exe in @('manta.exe', 'sunplus_run.exe', 'core_tests.exe')) { if (Test-Path "build/$exe") { Copy-Item "build/$exe" "$pkg/bin/" } }
-          Copy-Item build/.deps/engine/lib/*.dll "$pkg/bin/"
-          Copy-Item -Recurse frontend, configs "$pkg/"
-          Copy-Item README.md, LICENSE "$pkg/"
-          Copy-Item third_party/UNICORN-COPYING, third_party/UNICORN-COPYING.LGPL2, third_party/WINPTHREADS-COPYING "$pkg/licenses/"
-          Copy-Item -Recurse third_party/gcc-runtime-licenses "$pkg/licenses/"
-          Copy-Item third_party/libmpeg2/COPYING "$pkg/licenses/LIBMPEG2-COPYING"
-          # GPL: the matching engine source (with the project's patches) ships with the binary
-          Copy-Item third_party/unicorn-2.1.4-manta-source.zip, third_party/source-manifest.json "$pkg/source/"
-          Compress-Archive -Path $pkg -DestinationPath "$pkg.zip"
-          "PKG=$pkg.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $setup = ./tools/windows/build_installer.ps1 -Version $env:TAG.Substring(1) -OutDir dist | Select-Object -Last 1
+          "PKG=$setup" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Smoke-test the installer (silent install, app starts, silent re-install over it, uninstall)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'MantaEmulator'
+          foreach ($pass in 1, 2) {
+            $p = Start-Process -FilePath $env:PKG -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir", "/LOG=$env:RUNNER_TEMP\setup$pass.log" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup$pass.log"; throw "setup pass $pass exit $($p.ExitCode)" }
+          }
+          foreach ($f in 'MantaControl.exe', '_internal\VERSION', 'bin\manta.exe', 'bin\sunplus_run.exe', 'configs', 'licenses', 'source', 'work') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+          }
+          $env:QT_QPA_PLATFORM = 'offscreen'; $env:MANTA_NO_UPDATE_CHECK = '1'
+          $app = Start-Process -FilePath (Join-Path $dir 'MantaControl.exe') -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "MantaControl.exe exited early (code $($app.ExitCode))" }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 2
+          $u = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
+          Write-Host 'installer smoke test passed'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manta-windows-installer
+          path: dist/MantaEmulator-Setup-*.exe
+          if-no-files-found: error
       - name: Publish the release
+        if: github.event_name != 'pull_request' && github.event.inputs.publish != 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,3 +101,65 @@ jobs:
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) { gh release upload $env:TAG $env:PKG --clobber }
           else { gh release create $env:TAG $env:PKG --title "Manta emulator $env:TAG" --generate-notes --target $env:GITHUB_SHA }
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"
+          elif [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"
+          else tag="v$(tr -d '[:space:]' < VERSION)"; fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad release tag '$tag'"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the NDK and CMake (into the runner's preinstalled Android SDK)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-36" > /dev/null
+      - name: Recompile the firmware (native/gen)
+        run: python3 android/tools/prepare_gen.py
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleRelease --console=plain
+      - name: Name the APK after the release
+        run: |
+          shopt -s nullglob
+          apks=(android/app/build/outputs/apk/release/*.apk)
+          [ ${#apks[@]} -eq 1 ] || { echo "expected one release APK, found ${#apks[@]}"; exit 1; }
+          mkdir -p dist
+          cp "${apks[0]}" "dist/manta-tv-${{ steps.tag.outputs.tag }}-android-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manta-android-apk-release
+          path: dist/*.apk
+          if-no-files-found: error
+  android-publish:
+    # waits for windows-release so the release exists (no race between two jobs both trying to create it)
+    needs: [windows-release, android-apk]
+    if: github.event_name != 'pull_request' && github.event.inputs.publish != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manta-android-apk-release
+          path: dist
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.android-apk.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.apk --clobber

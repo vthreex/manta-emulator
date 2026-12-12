@@ -26,6 +26,8 @@ def find_repo_root():
     for p in [here.parent] + list(here.parents):
         if (p / 'work' / 'firmware-original.bin').exists():
             return p
+    if FROZEN and (here.parent / 'bin').is_dir():   # installed by MantaEmulator-Setup: <app>/MantaControl.exe + <app>/bin/*.exe
+        return here.parent
     return here.parents[3] if len(here.parents) > 3 else here.parent
 
 
@@ -130,6 +132,8 @@ def emulator_candidates():
         'work/build-irq/manta.exe',
         'work/build/manta.exe',
         'outputs/manta-emulator/bin/manta.exe',
+        'bin/manta_native_full.exe',   # installed layout (MantaEmulator-Setup) and the release zip
+        'bin/manta.exe',
     ):
         p = REPO / rel
         if p.is_file():
@@ -194,6 +198,8 @@ class Settings:
     bringup: bool = False               # legacy bool (superseded by bringup_profile)
     bringup_profile: str = 'manta'      # manta (clean, no BP flags) | blaupunkt (OKbin bring-up flags) | none
     remote_mode: str = 'keys'
+    theme: str = 'system'               # control centre look: system (follow Windows) | light | dark
+    show_remote: bool = True            # remote side sheet on the TV page
     board: str = 'manta'                # manta | blaupunkt (see BOARDS)
     board_state: dict = field(default_factory=dict)   # last used machine settings per board, restored when switching back
     disabled_flags: list = field(default_factory=list)  # flag entries ("--flag" or "--flag=val") explicitly removed by user
@@ -286,7 +292,7 @@ def apply_flag_overrides(args, disabled_flags, custom_flags):
 
 
 def sunplus_runner():
-    for rel in ('work/build-sunplus/sunplus_run_v4.exe', 'work/build-sunplus/sunplus_run_v3.exe', 'work/build-sunplus/sunplus_run_v2.exe', 'work/build-sunplus/sunplus_run.exe', 'work/build-mvop/sunplus_run.exe', 'work/build-irq/sunplus_run.exe'):
+    for rel in ('work/build-sunplus/sunplus_run_v4.exe', 'work/build-sunplus/sunplus_run_v3.exe', 'work/build-sunplus/sunplus_run_v2.exe', 'work/build-sunplus/sunplus_run.exe', 'work/build-mvop/sunplus_run.exe', 'work/build-irq/sunplus_run.exe', 'bin/sunplus_run.exe'):
         p = REPO / rel
         if p.is_file():
             return str(p)

@@ -12,7 +12,7 @@ out = sys.argv[1]
 secs = float(sys.argv[sys.argv.index('--start') + 1]) if '--start' in sys.argv else 0
 app = QApplication(sys.argv)
 app.setStyle('Fusion')
-app.setStyleSheet(mc.STYLE)
+mc.m3.apply(app, os.environ.get('MANTA_THEME', 'dark'))
 w = mc.MainWindow()
 w.resize(1560, 900)
 w.show()
