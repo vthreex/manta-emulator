@@ -198,6 +198,8 @@ class Settings:
     bringup: bool = False               # legacy bool (superseded by bringup_profile)
     bringup_profile: str = 'manta'      # manta (clean, no BP flags) | blaupunkt (OKbin bring-up flags) | none
     remote_mode: str = 'keys'
+    theme: str = 'system'               # control centre look: system (follow Windows) | light | dark
+    show_remote: bool = True            # remote side sheet on the TV page
     board: str = 'manta'                # manta | blaupunkt (see BOARDS)
     board_state: dict = field(default_factory=dict)   # last used machine settings per board, restored when switching back
     disabled_flags: list = field(default_factory=list)  # flag entries ("--flag" or "--flag=val") explicitly removed by user

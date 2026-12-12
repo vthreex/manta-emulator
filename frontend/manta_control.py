@@ -1,12 +1,15 @@
-"""Manta LCD4214 Emulator 2.0 — Complete Desktop Control Centre (PySide6).
+"""TV Firmware Emulator — desktop control centre (PySide6, Material 3 look).
 
     python frontend/manta_control.py
 
-Features:
-- GPU-accelerated QOpenGLWidget TV viewport (zero-copy SHM reader)
-- Live WebUI-parity Inputs panel: USB stick (FAT16/FAT32 builder + MERGE.BIN CRC32), HDMI, Antenna (ATV), DTV
-- Interactive CLI Flags manager: search, toggle/REMOVE any flag, and add custom flags
-- Auto-synced emulator binary selection & capability-safe flag filtering
+Layout (Material 3): a navigation rail on the left and one page per destination.
+- TV: the live picture with run controls in the top app bar and the remote in a side sheet
+- Inputs: virtual USB stick, HDMI, line inputs (AV/S-Video/SCART/YPbPr/VGA/HDMI 2), antenna (ATV), DTV, source keys, with a live preview
+- Machine: board, firmware, boot, display and Sunplus options, view and appearance
+- Flags: every command-line flag the session will use, to remove or add any
+- Hardware: emulator binary, memory and clocks, performance flags
+- Log, About (version, keyboard bindings, updates)
+Every signal model behind Inputs is EXPLORATORY in the emulator and labelled so here.
 """
 import os
 import sys
@@ -14,19 +17,20 @@ import tempfile
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QImage, QPainter, QPalette, QPen
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QImage, QKeySequence, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QSplitter, QStatusBar, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+    QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 _DisplayBase = QWidget
 _GPU_VIEWPORT = False
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import m3  # noqa: E402
+from m3 import Card, FormRow, Switch, button, label  # noqa: E402
 from emulator_session import (  # noqa: E402
     BOARDS, PKG, REPO, Session, Settings, best_emulator, binary_capabilities, board_image, board_preset,
     build_command, code_matches_original, default_snapshot, emulator_candidates, flag_key,
@@ -35,9 +39,22 @@ from emulator_session import (  # noqa: E402
 from remote_widget import BINDINGS, KEYS, RemoteWidget  # noqa: E402
 from usb_builder import build_fat32_image  # noqa: E402
 
-VERSION = '2.0.0'
-ACCENT = '#38bdf8'       # crisp sky-blue accent matching the WebUI
-ACCENT_WARN = '#f59e0b'
+try:
+    import updater  # noqa: E402  (auto-update from GitHub Releases, installed build)
+except Exception:   # pragma: no cover - the UI must start even if the updater cannot load
+    updater = None
+
+
+def _version():
+    if updater is not None:
+        return updater.current_version()
+    for base in (Path(getattr(sys, '_MEIPASS', '')), Path(__file__).resolve().parents[1]):
+        if (base / 'VERSION').is_file():
+            return (base / 'VERSION').read_text(encoding='utf-8').strip()
+    return '0.0.0'
+
+
+VERSION = _version()
 SETTINGS_FILE = (
     Path(os.environ['MANTA_SETTINGS_FILE'])
     if os.environ.get('MANTA_SETTINGS_FILE')
@@ -49,6 +66,7 @@ HDMI_MODES = [
     ('1920x1080 @ 60 Hz', '1920x1080@60'),
     ('1920x1080 @ 50 Hz', '1920x1080@50'),
     ('1920x1080 @ 30 Hz', '1920x1080@30'),
+    ('1920x1080 @ 25 Hz', '1920x1080@25'),
     ('1920x1080 @ 24 Hz', '1920x1080@24'),
     ('1920x1080i @ 60 Hz', '1920x1080i@60'),
     ('1920x1080i @ 50 Hz', '1920x1080i@50'),
@@ -62,222 +80,38 @@ HDMI_MODES = [
     ('640x480 @ 60 Hz', '640x480@60'),
 ]
 
-STYLE = f"""
-QMainWindow, QWidget {{
-    background: #0d1017;
-    color: #e6edf3;
-    font-family: 'Segoe UI', sans-serif;
-    font-size: 13px;
-}}
-QMenuBar {{
-    background: #121722;
-    color: #c9d1d9;
-    border-bottom: 1px solid #212836;
-    padding: 2px 6px;
-}}
-QMenuBar::item {{ padding: 5px 10px; border-radius: 5px; }}
-QMenuBar::item:selected {{ background: #212836; color: #ffffff; }}
-QMenu {{
-    background: #161b26;
-    border: 1px solid #2b3446;
-    padding: 4px;
-    border-radius: 6px;
-}}
-QMenu::item {{ padding: 6px 24px 6px 14px; border-radius: 4px; }}
-QMenu::item:selected {{ background: {ACCENT}; color: #091017; }}
+# The firmware's line inputs and the runtime functions that plug them (same wiring as the Android app, android/.../ui/InputSources.kt).
+# (id, label, kind, has_mode, plug(mode, picture) -> [functions], unplug -> [functions]). All EXPLORATORY signal models.
+LINE_INPUTS = [
+    ('hdmi2', 'HDMI 2', 'HDMI port 2', True,
+     lambda m, p: ['input-picture=2:' + p, 'hdmi-signal=2:' + m], ['hdmi-signal=2:off']),
+    ('av1', 'AV 1', 'Composite video (PAL)', False, lambda m, p: ['line-signal=av1' + ('=' + p if p else '')], ['line-signal=av1=off']),
+    ('av2', 'AV 2', 'Composite video (PAL)', False, lambda m, p: ['line-signal=av2' + ('=' + p if p else '')], ['line-signal=av2=off']),
+    ('svideo', 'S-Video', 'Y/C video (PAL)', False, lambda m, p: ['line-signal=svideo' + ('=' + p if p else '')], ['line-signal=svideo=off']),
+    ('scart', 'SCART', 'SCART line input (PAL)', False, lambda m, p: ['line-signal=scart' + ('=' + p if p else '')], ['line-signal=scart=off']),
+    ('ypbpr', 'YPbPr', 'Component video', True, lambda m, p: ['input-picture=' + p, 'ypbpr-signal=' + m], ['ypbpr-signal=off']),
+    ('vga', 'VGA', 'PC analogue RGB', True, lambda m, p: ['input-picture=' + p, 'vga-signal=' + m], ['vga-signal=off']),
+]
 
-QToolBar {{
-    background: #121722;
-    border-bottom: 1px solid #212836;
-    spacing: 8px;
-    padding: 8px 12px;
-}}
-QToolBar::separator {{ background: #283142; width: 1px; margin: 4px; }}
-
-QDockWidget {{ background: #111620; }}
-QDockWidget::title {{
-    background: #171d2a;
-    color: #b8c2d1;
-    padding: 7px 12px;
-    font-weight: 600;
-    font-size: 12px;
-    border-bottom: 1px solid #222a3a;
-}}
-
-QTabWidget::pane {{
-    border: 1px solid #212836;
-    border-radius: 8px;
-    background: #121722;
-    top: -1px;
-}}
-QTabBar::tab {{
-    background: transparent;
-    color: #8b949e;
-    padding: 8px 16px;
-    border: none;
-    border-bottom: 2px solid transparent;
-    font-weight: 600;
-}}
-QTabBar::tab:hover {{ color: #e6edf3; }}
-QTabBar::tab:selected {{
-    color: #ffffff;
-    border-bottom: 2px solid {ACCENT};
-}}
-
-QGroupBox {{
-    background: #161b26;
-    border: 1px solid #232c3d;
-    border-radius: 8px;
-    margin-top: 15px;
-    padding: 12px 10px 10px 10px;
-}}
-QGroupBox::title {{
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-    color: {ACCENT};
-    font-weight: 600;
-    font-size: 12px;
-}}
-
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget {{
-    background: #0b0e14;
-    border: 1px solid #283142;
-    border-radius: 6px;
-    padding: 5px 8px;
-    color: #e6edf3;
-    selection-background-color: {ACCENT};
-    selection-color: #091017;
-}}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-    border-color: {ACCENT};
-}}
-QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{
-    background: #121722;
-    border: 1px solid #2d374b;
-    selection-background-color: {ACCENT};
-    selection-color: #091017;
-    outline: none;
-}}
-QListWidget::item {{ padding: 4px 6px; border-radius: 4px; }}
-QListWidget::item:selected {{ background: #1e2d42; color: #ffffff; }}
-
-QPushButton {{
-    background: #1d2433;
-    border: 1px solid #2e384d;
-    border-radius: 6px;
-    padding: 6px 13px;
-    color: #e6edf3;
-    font-weight: 500;
-}}
-QPushButton:hover {{ background: #273145; border-color: #3f4d69; }}
-QPushButton:pressed {{ background: #151a24; }}
-QPushButton:disabled {{ color: #535c6e; background: #141923; border-color: #1f2633; }}
-
-QPushButton#primary {{
-    background: {ACCENT};
-    border: 1px solid #7dd3fc;
-    color: #091017;
-    font-weight: 700;
-    padding: 6px 15px;
-}}
-QPushButton#primary:hover {{ background: #7dd3fc; }}
-
-QPushButton#go {{
-    background: #16a34a;
-    border: 1px solid #22c55e;
-    color: #ffffff;
-    font-weight: 700;
-    padding: 6px 16px;
-}}
-QPushButton#go:hover {{ background: #15803d; }}
-QPushButton#go:disabled {{ background: #162b1f; border-color: #1f3d2b; color: #4e6e5c; }}
-
-QPushButton#stop {{
-    background: #dc2626;
-    border: 1px solid #ef4444;
-    color: #ffffff;
-    font-weight: 700;
-    padding: 6px 14px;
-}}
-QPushButton#stop:hover {{ background: #b91c1c; }}
-QPushButton#stop:disabled {{ background: #2b181b; border-color: #3b2226; color: #734c52; }}
-
-QPushButton#mode {{ padding: 5px 12px; }}
-QPushButton#mode:checked {{
-    background: {ACCENT_WARN};
-    color: #0d1017;
-    border-color: {ACCENT_WARN};
-    font-weight: 700;
-}}
-
-QPushButton#subtle {{
-    background: #171d2a;
-    border: 1px solid #283142;
-    padding: 5px 10px;
-    font-size: 12px;
-}}
-QPushButton#subtle:hover {{ background: #232c3e; }}
-QPushButton#subtle:checked {{ background: #1e2d42; border-color: {ACCENT}; color: #ffffff; }}
-
-QCheckBox {{ spacing: 7px; color: #d5dce6; }}
-QCheckBox::indicator {{
-    width: 16px; height: 16px;
-    border-radius: 4px;
-    border: 1px solid #3a465e;
-    background: #0b0e14;
-}}
-QCheckBox::indicator:checked {{
-    background: {ACCENT};
-    border-color: {ACCENT};
-}}
-
-QStatusBar {{
-    background: #121722;
-    color: #8b949e;
-    border-top: 1px solid #212836;
-    padding: 3px 10px;
-}}
-QLabel#badge_good {{
-    background: #102a1d; color: #4ade80; border: 1px solid #1d4d35;
-    border-radius: 5px; padding: 4px 8px; font-size: 12px;
-}}
-QLabel#badge_warn {{
-    background: #2b200e; color: #fbbf24; border: 1px solid #573e16;
-    border-radius: 5px; padding: 4px 8px; font-size: 12px;
-}}
-QLabel#badge_bad {{
-    background: #2e1418; color: #f87171; border: 1px solid #59242b;
-    border-radius: 5px; padding: 4px 8px; font-size: 12px;
-}}
-QLabel#pill_exp {{
-    background: #2b200e; color: #fbbf24; border: 1px solid #573e16;
-    border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 600;
-}}
-QLabel#dim {{ color: #8b949e; font-size: 12px; }}
-
-QScrollBar:vertical {{ background: #111620; width: 8px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: #2c3547; border-radius: 4px; min-height: 28px; }}
-QScrollBar::handle:vertical:hover {{ background: #3f4b63; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-"""
+# Direct source keys of the remote (configs/input/ir-keymap.tsv); other sources are reached through the firmware's SOURCE list.
+SOURCE_KEYS = [('HDMI 1', 'SOURCE_HDMI1'), ('AV 1', 'SOURCE_AV1'), ('S-Video', 'SOURCE_SVIDEO'), ('YPbPr', 'SOURCE_YPBPR'), ('VGA', 'SOURCE_VGA')]
 
 
 class Display(_DisplayBase):
-    """GPU-accelerated TV viewport (QOpenGLWidget when available, QWidget fallback)."""
+    """The TV viewport: draws the latest frame (fit / integer / stretch) on black, or a message while there is no picture."""
 
-    def __init__(self):
+    def __init__(self, compact=False):
         super().__init__()
         self.image = None
         self.smooth = True
         self.scale_mode = 'fit'
-        self.message = 'Press Start (F5) to boot Manta LCD4214'
-        self.submessage = 'GPU viewport active' if _GPU_VIEWPORT else 'Software viewport'
-        self.setMinimumSize(480, 270)
+        self.compact = compact
+        self.message = 'Press Start (F5) to turn the TV on'
+        self.submessage = 'The original firmware boots on emulated hardware'
+        self.setMinimumSize(240, 135) if compact else self.setMinimumSize(480, 270)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setFocusPolicy(Qt.StrongFocus if not compact else Qt.NoFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
 
     def set_image(self, img):
         self.image = img
@@ -290,32 +124,41 @@ class Display(_DisplayBase):
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#07090d'))
+        p.setRenderHint(QPainter.Antialiasing)
+        radius = 12 if self.compact else 16
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), radius, radius)
+        p.setClipPath(clip)
+        p.fillRect(self.rect(), QColor('#000000'))
         if self.image is None or self.image.isNull():
-            box = self.rect().adjusted(40, 40, -40, -40)
-            p.setPen(QColor('#d0d7e2'))
-            p.setFont(QFont('Segoe UI', 14, QFont.DemiBold))
-            p.drawText(box.adjusted(0, -14, 0, -14), Qt.AlignCenter, self.message)
-            if self.submessage:
-                p.setPen(QColor('#6e7b8f'))
-                p.setFont(QFont('Segoe UI', 10))
-                p.drawText(box.adjusted(0, 18, 0, 18), Qt.AlignCenter, self.submessage)
+            box = self.rect().adjusted(24, 24, -24, -24)
+            cx, cy = self.width() / 2, self.height() / 2
+            if not self.compact:
+                p.drawPixmap(int(cx - 24), int(cy - 70), m3.pixmap('tv', '#5b6770', 48))
+            p.setPen(QColor('#e3e8ec'))
+            f = QFont(self.font())
+            f.setPixelSize(15 if self.compact else 20)
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            p.drawText(box.adjusted(0, -10, 0, -10) if self.compact else box.adjusted(0, 0, 0, 0), Qt.AlignCenter | Qt.TextWordWrap,
+                       self.message if not self.compact else 'No picture yet')
+            if self.submessage and not self.compact:
+                p.setPen(QColor('#8d989f'))
+                f.setPixelSize(13)
+                f.setWeight(QFont.Normal)
+                p.setFont(f)
+                p.drawText(box.adjusted(0, 54, 0, 54), Qt.AlignCenter | Qt.TextWordWrap, self.submessage)
             p.end()
             return
         iw, ih = self.image.width(), self.image.height()
-        pad = 10
-        avail_w = max(1, self.width() - pad * 2)
-        avail_h = max(1, self.height() - pad * 2)
+        avail_w, avail_h = max(1, self.width()), max(1, self.height())
         s = min(avail_w / iw, avail_h / ih)
         if self.scale_mode == 'integer' and s >= 1:
             s = float(int(s))
         w, h = (float(avail_w), float(avail_h)) if self.scale_mode == 'stretch' else (iw * s, ih * s)
         target = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
         p.setRenderHint(QPainter.SmoothPixmapTransform, self.smooth)
-        p.fillRect(target, QColor('#000000'))
         p.drawImage(target, self.image)
-        p.setPen(QPen(QColor('#263042'), 1.5))
-        p.drawRect(target.adjusted(-1, -1, 1, 1))
         p.end()
 
 
@@ -347,11 +190,13 @@ class MainWindow(QMainWindow):
         'firmware', 'start_mode', 'snapshot', 'engine', 'cpi', 'miu1_mb', 'miu0_mb',
         'pm51_divider', 'or1k_divider', 'budget_billions', 'bringup_profile', 'fast_jit',
     )
+    PAGES = ('tv', 'inputs', 'machine', 'flags', 'hardware', 'log', 'about')
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Manta LCD4214 Emulator %s' % VERSION)
-        self.resize(1560, 920)
+        self.setWindowTitle('TV Firmware Emulator %s' % VERSION)
+        self.resize(1480, 900)
+        self.setMinimumSize(1024, 640)
         self.settings = Settings.load(SETTINGS_FILE)
         self.session = Session()
         self.run_cpi = self.settings.cpi
@@ -361,39 +206,46 @@ class MainWindow(QMainWindow):
         self.fps = 0.0
         self.osk_flag = False
         self.usb_files = []
+        self.line_rows = {}
         self._flag_refreshing = False
 
-        # Center area: TV display on top, sleek WebUI-style Live Inputs panel below
-        center_split = QSplitter(Qt.Vertical)
+        root = QWidget()
+        root.setObjectName('root')
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        self.rail = m3.NavRail()
+        h.addWidget(self.rail)
+        self.stack = QStackedWidget()
+        h.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+
         self.display = Display()
-        center_split.addWidget(self.display)
+        self.preview = Display(compact=True)
+        self._build_rail_header()
+        self.stack.addWidget(self._build_tv_page())
         self.inputs_panel = self._build_inputs_panel()
-        center_split.addWidget(self.inputs_panel)
-        center_split.setStretchFactor(0, 4)
-        center_split.setStretchFactor(1, 1)
-        center_split.setSizes([620, 210])
-        self.setCentralWidget(center_split)
+        self.stack.addWidget(self._build_inputs_page())
+        self.stack.addWidget(self._build_machine_page())
+        self.stack.addWidget(self._build_flags_page())
+        self.stack.addWidget(self._build_hardware_page())
+        self.stack.addWidget(self._build_log_page())
+        self.stack.addWidget(self._build_about_page())
+        for icon_name, text in (('tv', 'TV'), ('input', 'Inputs'), ('tune', 'Machine'), ('flag', 'Flags'), ('memory', 'Hardware'), ('article', 'Log')):
+            self.rail.add(icon_name, text)
+        self.btn_theme = button('', 'icon', 'dark', 'Switch light / dark theme')
+        self.btn_theme.clicked.connect(self.cycle_theme)
+        self.rail.bottom.addWidget(self.btn_theme, 0, Qt.AlignHCenter)
+        self.rail.add('info', 'About', bottom=True)
+        self.nav_inputs = self.rail.items[1]
+        self.rail.currentChanged.connect(self.show_page)
+        self.snackbar = m3.Snackbar(self)
 
-        self._build_toolbar()
-        self._build_machine_dock()
-        self._build_remote_dock()
-        self._build_log_dock()
-        self._build_menu()
+        self._build_actions()
+        if updater is not None:
+            updater.install(self, None)
 
-        self.status = QStatusBar()
-        self.setStatusBar(self.status)
-        self.state_label = QLabel('● Idle')
-        self.frame_label = QLabel('')
-        self.fps_label = QLabel('')
-        self.speed_label = QLabel('')
-        self.status.addWidget(self.state_label)
-        self.status.addWidget(self.frame_label, 1)
-        self.status.addPermanentWidget(self.fps_label)
-        self.status.addPermanentWidget(self.speed_label)
-
-        self.session.speed.connect(
-            lambda v: self.speed_label.setText('  %.1f M instr/s (~%.0f MHz)' % (v, v * self.run_cpi))
-        )
+        self.session.speed.connect(self._on_speed)
         self.session.log.connect(self.log_line)
         self.session.state.connect(self.on_state)
         self.session.frame.connect(self.on_frame)
@@ -403,101 +255,364 @@ class MainWindow(QMainWindow):
         self.fps_timer.timeout.connect(self._fps)
         self.fps_timer.start(1000)
 
+        m3.on_theme_changed(self._theme_changed)
         QApplication.instance().installEventFilter(self)
         self.apply_settings_to_ui()
         self.on_state('idle')
+        self._theme_changed()
 
-    # ------------------------------------------------------------------ Live Inputs Panel (WebUI parity)
+    # ------------------------------------------------------------------ navigation & shell
+    def _build_rail_header(self):
+        self.btn_rail_power = button('', 'fab', 'power', 'Start / stop the TV (F5)')
+        self.btn_rail_power.setFixedSize(56, 56)
+        self.btn_rail_power.setStyleSheet('padding: 0;')
+        self.btn_rail_power.clicked.connect(lambda: self.session.stop() if self.session.running() else self.start())
+        self.rail.top.addWidget(self.btn_rail_power, 0, Qt.AlignHCenter)
+
+    def show_page(self, i):
+        self.stack.setCurrentIndex(i)
+        if self.PAGES[i] == 'flags':
+            self.refresh_flags_ui()
+
+    def go(self, name):
+        self.rail.set_current(self.PAGES.index(name))
+
+    def _page(self, title, subtitle='', trailing=None):
+        """A scrollable page with an M3 large title; returns (scroll area, content layout)."""
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(32, 24, 32, 32)
+        lay.setSpacing(16)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        col.addWidget(label(title, 'display'))
+        if subtitle:
+            col.addWidget(label(subtitle, 'supporting', wrap=True))
+        head.addLayout(col, 1)
+        if trailing is not None:
+            head.addWidget(trailing, 0, Qt.AlignBottom)
+        lay.addLayout(head)
+        return m3.scroll_page(host), lay
+
+    def _theme_changed(self):
+        dark = m3.is_dark()
+        m3.set_button_icon(self.btn_theme, 'light' if dark else 'dark')
+        self.btn_theme.setToolTip('Theme: %s (click to change)' % {'system': 'follow Windows', 'dark': 'dark', 'light': 'light'}.get(
+            self.settings.theme, 'follow Windows'))
+        if hasattr(self, 'list_flags') and self.list_flags.count():
+            self.refresh_flags_ui()
+        self._set_state_chip(getattr(self, '_last_state', 'idle'))
+
+    def cycle_theme(self):
+        order = ['system', 'dark', 'light']
+        cur = self.settings.theme if self.settings.theme in order else 'system'
+        self.set_theme(order[(order.index(cur) + 1) % 3])
+        self.snackbar.show_message('Theme: %s' % {'system': 'follows Windows', 'dark': 'dark', 'light': 'light'}[self.settings.theme], ms=1800)
+
+    def set_theme(self, mode):
+        self.settings.theme = mode
+        if hasattr(self, 'seg_theme'):
+            for b in self.seg_theme.buttons():
+                b.setChecked(b.property('mode') == mode)
+        m3.apply(QApplication.instance(), mode)
+
+    # ------------------------------------------------------------------ TV page
+    def _build_tv_page(self):
+        page = QWidget()
+        page.setObjectName('page')
+        v = QVBoxLayout(page)
+        v.setContentsMargins(24, 12, 24, 16)
+        v.setSpacing(12)
+        self.tv_page_layout = v
+
+        # top app bar
+        bar_w = QWidget()
+        bar = QHBoxLayout(bar_w)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        self.lbl_tv_title = label('Manta LCD4214', 'headline')
+        self.lbl_tv_sub = label('', 'supporting')
+        titles.addWidget(self.lbl_tv_title)
+        titles.addWidget(self.lbl_tv_sub)
+        bar.addLayout(titles, 1)
+
+        self.btn_start = button('Start', 'filled', 'play', 'Turn the TV on (F5)')
+        self.btn_start.clicked.connect(self.start)
+        self.btn_pause = button('Pause', '', 'pause', 'Pause / resume emulation (Ctrl+P)')
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.toggled.connect(self.toggle_pause)
+        self.btn_restart = button('Restart', '', 'restart', 'Stop and start again (Ctrl+F5)')
+        self.btn_restart.clicked.connect(self.restart)
+        self.btn_stop = button('Stop', 'danger', 'stop', 'Turn the TV off (Shift+F5)')
+        self.btn_stop.clicked.connect(self.session.stop)
+        for b in (self.btn_start, self.btn_pause, self.btn_restart, self.btn_stop):
+            bar.addWidget(b)
+        bar.addSpacing(8)
+        b = button('', 'icon', 'camera', 'Save screenshot (Ctrl+S)')
+        b.clicked.connect(self.save_picture)
+        bar.addWidget(b)
+        b = button('', 'icon', 'fullscreen', 'Full screen (F11)')
+        b.clicked.connect(self.toggle_fullscreen)
+        bar.addWidget(b)
+        self.btn_remote_sheet = button('', 'icon', 'remote', 'Show / hide the remote')
+        self.btn_remote_sheet.setCheckable(True)
+        self.btn_remote_sheet.setChecked(True)
+        self.btn_remote_sheet.toggled.connect(self._toggle_remote_sheet)
+        bar.addWidget(self.btn_remote_sheet)
+        self.btn_more = button('', 'icon', 'more', 'More')
+        bar.addWidget(self.btn_more)
+        v.addWidget(bar_w)
+
+        # picture + remote side sheet
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        body.addWidget(self.display, 1)
+        self.remote_sheet = self._build_remote_sheet()
+        body.addWidget(self.remote_sheet)
+        v.addLayout(body, 1)
+
+        # status chips + view options
+        st_w = QWidget()
+        st = QHBoxLayout(st_w)
+        st.setContentsMargins(0, 0, 0, 0)
+        st.setSpacing(8)
+        self.state_label = QLabel('Idle')
+        self.state_label.setObjectName('statusChip')
+        self.fps_label = label('', 'statusChip')
+        self.speed_label = label('', 'statusChip')
+        self.frame_label = label('', 'supporting')
+        self.frame_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        st.addWidget(self.state_label)
+        st.addWidget(self.fps_label)
+        st.addWidget(self.speed_label)
+        st.addWidget(self.frame_label, 1)
+        self.cb_scale = QComboBox()
+        for lbl, val in (('Fit', 'fit'), ('Integer scale', 'integer'), ('Stretch', 'stretch')):
+            self.cb_scale.addItem(lbl, val)
+        self.cb_scale.setToolTip('How the picture is scaled')
+        self.cb_scale.currentIndexChanged.connect(self._scale)
+        self.chk_smooth = QPushButton('Smooth')
+        self.chk_smooth.setObjectName('chip')
+        self.chk_smooth.setCheckable(True)
+        self.chk_smooth.setChecked(True)
+        self.chk_smooth.setToolTip('Smooth (bilinear) scaling')
+        self.chk_smooth.setCursor(Qt.PointingHandCursor)
+        self.chk_smooth.toggled.connect(self._smooth)
+        st.addWidget(self.chk_smooth)
+        st.addWidget(self.cb_scale)
+        v.addWidget(st_w)
+        self._tv_chrome = (bar_w, st_w)
+        return page
+
+    def _build_remote_sheet(self):
+        sheet = QFrame()
+        sheet.setObjectName('sheet')
+        sheet.setFixedWidth(300)
+        lay = QVBoxLayout(sheet)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(label('Remote', 'title'), 1)
+        lay.addLayout(head)
+
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.btn_keys = button('Keyboard', 'segmentLeft', 'keyboard', 'The computer keyboard drives the remote')
+        self.btn_mouse = button('Mouse', 'segmentRight', 'mouse', 'Click the keys on the remote')
+        for b in (self.btn_keys, self.btn_mouse):
+            b.setCheckable(True)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            seg.addWidget(b)
+        self.btn_keys.clicked.connect(lambda: self.set_remote_mode('keys'))
+        self.btn_mouse.clicked.connect(lambda: self.set_remote_mode('mouse'))
+        lay.addLayout(seg)
+
+        self.remote = RemoteWidget(self.keymap_fns)
+        self.remote.keyPressed.connect(self.remote_key)
+        lay.addWidget(self.remote, 1)
+
+        self.lbl_remote = label('', 'supporting', wrap=True)
+        lay.addWidget(self.lbl_remote)
+
+        self.mstar_pages_widget = QWidget()
+        row = QHBoxLayout(self.mstar_pages_widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        for text, fn, tip in (('OSK', 'OSK', 'On-screen keyboard (K)'), ('Net', 'NET', 'Network page (N)'), ('Web', 'BROWSER', 'Browser (B)')):
+            b = button(text, 'chip', tip=tip)
+            b.clicked.connect(lambda _=False, f=fn: self.remote_key(f))
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addWidget(self.mstar_pages_widget)
+        return sheet
+
+    def _toggle_remote_sheet(self, on):
+        self.remote_sheet.setVisible(on)
+        self.settings.show_remote = on
+
+    # ------------------------------------------------------------------ Inputs page
+    def _build_inputs_page(self):
+        host = QWidget()
+        lay = QHBoxLayout(host)
+        lay.setContentsMargins(32, 24, 24, 24)
+        lay.setSpacing(24)
+
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        left.addWidget(label('Inputs', 'display'))
+        left.addWidget(label('Plug signals into the emulated TV while it runs, then pick the source on the TV (SOURCE key or the buttons on the right). '
+                             'Every signal model here is EXPLORATORY: generated by the emulator, not captured from real hardware.', 'supporting', wrap=True))
+        left.addWidget(self.inputs_panel, 1)
+        lay.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.setSpacing(12)
+        prev = Card('Live picture', kind='cardOutlined', icon_name='tv')
+        self.preview.setFixedHeight(190)
+        prev.body.addWidget(self.preview)
+        right.addWidget(prev)
+
+        src = Card('Switch source', 'Direct source keys of the remote. Other sources: open the TV\'s source list.', icon_name='input')
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, (text, fn) in enumerate(SOURCE_KEYS):
+            b = button(text, 'chip')
+            b.clicked.connect(lambda _=False, f=fn: self.remote_key(f))
+            grid.addWidget(b, i // 3, i % 3)
+        b = button('Source list', '', 'input', 'Press SOURCE: the firmware\'s own input list')
+        b.clicked.connect(lambda: self.remote_key('SOURCE'))
+        grid.addWidget(b, 2, 0, 1, 3)
+        src.body.addLayout(grid)
+        right.addWidget(src)
+        right.addStretch(1)
+        wrap = QWidget()
+        wrap.setLayout(right)
+        wrap.setFixedWidth(360)
+        lay.addWidget(wrap)
+        return m3.scroll_page(host)
+
     def _build_inputs_panel(self):
         tabs = QTabWidget()
-        tabs.setMinimumHeight(210)
-        tabs.setMaximumHeight(290)
+        tabs.setDocumentMode(True)
+        tabs.setIconSize(QSize(18, 18))
+        self._input_tab_icons = []
+
+        def add_tab(w, icon_name, text):
+            tabs.addTab(w, text)
+            self._input_tab_icons.append((tabs.count() - 1, icon_name))
+
+        def tab_page():
+            w = QWidget()
+            w.setObjectName('page')
+            v = QVBoxLayout(w)
+            v.setContentsMargins(0, 16, 0, 0)
+            v.setSpacing(12)
+            return w, v
+
+        def exp_pill():
+            return label('EXPLORATORY', 'pill_exp')
 
         # 1. USB stick
-        usb_w = QWidget()
-        ul = QVBoxLayout(usb_w)
-        ul.setContentsMargins(14, 10, 14, 10)
-        ul.setSpacing(8)
-        hdr = QHBoxLayout()
-        info = QLabel('Virtual USB stick: pick files or a folder, then click Plug in (SOURCE → USB or Software Update).')
-        info.setObjectName('dim')
-        pill = QLabel('● exploratory')
-        pill.setObjectName('pill_exp')
-        hdr.addWidget(info)
-        hdr.addWidget(pill)
-        hdr.addStretch(1)
-        ul.addLayout(hdr)
-
+        usb_w, ul = tab_page()
+        c = Card('Virtual USB stick', 'Pick files or a folder and plug it in. Then SOURCE → USB (media) or Software Update on the TV.',
+                 icon_name='usb', trailing=exp_pill())
         btns = QHBoxLayout()
-        b_files = QPushButton('Choose files…')
+        btns.setSpacing(8)
+        b_files = button('Choose files…', '', 'file')
         b_files.clicked.connect(self._usb_choose_files)
-        b_dir = QPushButton('Choose folder…')
+        b_dir = button('Choose folder…', '', 'folder')
         b_dir.clicked.connect(self._usb_choose_folder)
-        b_clear = QPushButton('Clear')
-        b_clear.setObjectName('subtle')
+        b_clear = button('Clear', 'text')
         b_clear.clicked.connect(self._usb_clear)
-        self.btn_usb_plug = QPushButton('Plug in')
-        self.btn_usb_plug.setObjectName('primary')
+        self.btn_usb_plug = button('Plug in', 'filled', 'usb')
         self.btn_usb_plug.clicked.connect(self._usb_plug_in)
-        for b in (b_files, b_dir, b_clear, self.btn_usb_plug):
+        for b in (b_files, b_dir, b_clear):
             btns.addWidget(b)
         btns.addStretch(1)
-        ul.addLayout(btns)
-
-        self.chk_usb_merge = QCheckBox(
-            'Software update: if a file is called MERGE.BIN and is a plain 8 MB dump, cut to 0x7E0000 and append BDMA CRC32'
-        )
+        btns.addWidget(self.btn_usb_plug)
+        c.body.addLayout(btns)
+        self.chk_usb_merge = Switch('Prepare MERGE.BIN for Software Update',
+                                    'A plain 8 MB dump called MERGE.BIN is cut to 0x7E0000 and gets the BDMA CRC32 appended')
         self.chk_usb_merge.setChecked(True)
-        ul.addWidget(self.chk_usb_merge)
-
-        self.lbl_usb_status = QLabel('No files selected yet.')
-        self.lbl_usb_status.setObjectName('dim')
-        ul.addWidget(self.lbl_usb_status)
+        c.body.addWidget(self.chk_usb_merge)
+        self.lbl_usb_status = label('No files selected yet.', 'supporting', wrap=True)
+        c.body.addWidget(self.lbl_usb_status)
+        ul.addWidget(c)
         ul.addStretch(1)
-        tabs.addTab(usb_w, 'USB stick')
+        add_tab(usb_w, 'usb', 'USB')
 
-        # 2. HDMI
-        hdmi_w = QWidget()
-        hl = QVBoxLayout(hdmi_w)
-        hl.setContentsMargins(14, 10, 14, 10)
-        hl.setSpacing(8)
-        h_info = QLabel('Virtual HDMI/DVI input signal: switch resolution or picture live (switch TV to SOURCE → HDMI1).')
-        h_info.setObjectName('dim')
-        hl.addWidget(h_info)
-        hf = QHBoxLayout()
+        # 2. HDMI 1
+        hdmi_w, hl = tab_page()
+        c = Card('HDMI 1', 'Generated HDMI/DVI timing on port 1, hot-plugged live. Switch the TV to HDMI 1 to see it.', icon_name='hdmi',
+                 trailing=exp_pill())
         self.cb_hdmi_mode = QComboBox()
-        for label, code in HDMI_MODES:
-            self.cb_hdmi_mode.addItem(label, code)
-        self.cb_hdmi_mode.setCurrentIndex(1)  # 1920x1080@60
+        for lbl, code in HDMI_MODES:
+            self.cb_hdmi_mode.addItem(lbl, code)
+        self.cb_hdmi_mode.setCurrentIndex(1)
+        c.body.addWidget(FormRow('Signal', self.cb_hdmi_mode))
         self.ed_hdmi_pic = QLineEdit()
-        self.ed_hdmi_pic.setPlaceholderText('optional picture (.bmp / .png / .jpg — blank = built-in test image)')
-        b_hpic = QPushButton('Picture…')
-        b_hpic.setObjectName('subtle')
-        b_hpic.clicked.connect(self._hdmi_browse_pic)
-        b_happly = QPushButton('Apply HDMI')
-        b_happly.setObjectName('primary')
+        self.ed_hdmi_pic.setPlaceholderText('Built-in test picture (or pick .bmp / .png / .jpg)')
+        c.body.addWidget(FormRow('Picture', self._path_row(self.ed_hdmi_pic, self._hdmi_browse_pic)))
+        act = QHBoxLayout()
+        self.lbl_hdmi_status = label('Start the TV, then Apply to hot-plug the signal.', 'supporting', wrap=True)
+        act.addWidget(self.lbl_hdmi_status, 1)
+        b_happly = button('Apply', 'filled', 'check')
         b_happly.clicked.connect(self._hdmi_apply)
-        hf.addWidget(QLabel('Mode:'))
-        hf.addWidget(self.cb_hdmi_mode)
-        hf.addWidget(self.ed_hdmi_pic, 1)
-        hf.addWidget(b_hpic)
-        hf.addWidget(b_happly)
-        hl.addLayout(hf)
-        self.lbl_hdmi_status = QLabel('Start the emulator, then click Apply HDMI to hot-plug the signal.')
-        self.lbl_hdmi_status.setObjectName('dim')
-        hl.addWidget(self.lbl_hdmi_status)
+        act.addWidget(b_happly)
+        c.body.addLayout(act)
+        hl.addWidget(c)
         hl.addStretch(1)
-        tabs.addTab(hdmi_w, 'HDMI')
+        add_tab(hdmi_w, 'hdmi', 'HDMI')
 
-        # 3. Antenna (ATV)
-        atv_w = QWidget()
-        al = QVBoxLayout(atv_w)
-        al.setContentsMargins(14, 8, 14, 8)
-        al.setSpacing(6)
+        # 3. Line inputs (HDMI 2, AV, S-Video, SCART, YPbPr, VGA)
+        line_w, ll = tab_page()
+        c = Card('Line inputs', 'Plug a generated signal into any other connector. Several can be plugged at once; only the selected source shows. '
+                 'The picture is shared with HDMI 1 (one input picture in the emulator), except HDMI 2 which has its own.',
+                 icon_name='input', trailing=exp_pill())
+        for i, (sid, text, kind, has_mode, plug, unplug) in enumerate(LINE_INPUTS):
+            if i:
+                c.body.addWidget(m3.divider())
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            col.addWidget(label(text, 'titleSmall'))
+            col.addWidget(label(kind, 'supporting'))
+            hold = QWidget()
+            hold.setLayout(col)
+            hold.setFixedWidth(150)
+            row.addWidget(hold)
+            mode = None
+            if has_mode:
+                mode = QComboBox()
+                for lbl, code in HDMI_MODES[1:]:
+                    mode.addItem(lbl, code)
+                mode.setFixedWidth(220)
+                row.addWidget(mode)
+            pic = QLineEdit()
+            pic.setPlaceholderText('Built-in picture')
+            row.addLayout(self._path_row(pic, lambda _=False, e=pic: self._browse_picture_into(e)), 1)
+            sw = Switch('')
+            sw.setFixedWidth(60)
+            sw.setToolTip('Plugged in')
+            sw.toggled.connect(lambda on, s=sid: self._line_toggle(s, on))
+            row.addWidget(sw)
+            self.line_rows[sid] = (mode, pic, sw, plug, unplug, text)
+            c.body.addLayout(row)
+        self.lbl_line_status = label('Toggle a connector to plug or unplug it (the TV must be running).', 'supporting', wrap=True)
+        c.body.addWidget(self.lbl_line_status)
+        ll.addWidget(c)
+        ll.addStretch(1)
+        add_tab(line_w, 'input', 'Line inputs')
+
+        # 4. Antenna (ATV)
+        atv_w, al = tab_page()
         self.atv_stations = []   # list of {'mhz': float, 'level': int, 'pic': str}
-
-        arow1 = QHBoxLayout()
-        arow1.setSpacing(6)
+        c = Card('Antenna (analogue)', 'Generated PAL stations on the RF input. Add one or more, Apply, then auto-tune in Menu → Channel.',
+                 icon_name='antenna', trailing=exp_pill())
         self.cb_atv_ch = QComboBox()
         for lbl, mhz in [
             ('VHF E5 (175.25 MHz)', 175.25), ('VHF E6 (182.25 MHz)', 182.25),
@@ -519,69 +634,47 @@ class MainWindow(QMainWindow):
         self.sp_atv_lvl.setRange(0, 100)
         self.sp_atv_lvl.setSingleStep(5)
         self.sp_atv_lvl.setValue(100)
-        self.sp_atv_lvl.setSuffix('%')
-        arow1.addWidget(QLabel('Channel:'))
-        arow1.addWidget(self.cb_atv_ch)
-        arow1.addWidget(QLabel('Freq:'))
-        arow1.addWidget(self.sp_atv_mhz)
-        arow1.addWidget(QLabel('Signal:'))
-        arow1.addWidget(self.sp_atv_lvl)
-        arow1.addStretch(1)
-        al.addLayout(arow1)
-
-        arow2 = QHBoxLayout()
-        arow2.setSpacing(6)
+        self.sp_atv_lvl.setSuffix(' %')
+        r = QHBoxLayout()
+        r.setSpacing(8)
+        r.addWidget(self.cb_atv_ch, 2)
+        r.addWidget(self.sp_atv_mhz, 1)
+        c.body.addWidget(FormRow('Channel', r))
+        c.body.addWidget(FormRow('Signal level', self.sp_atv_lvl))
         self.ed_atv_pic = QLineEdit()
-        self.ed_atv_pic.setPlaceholderText('Picture: built-in test pattern (optional .bmp / .png / .jpg)')
-        b_atv_pic = QPushButton('Browse image…')
-        b_atv_pic.setObjectName('subtle')
-        b_atv_pic.clicked.connect(self._atv_browse_pic)
-        b_atv_pic_clr = QPushButton('×')
-        b_atv_pic_clr.setObjectName('subtle')
-        b_atv_pic_clr.setFixedWidth(28)
-        b_atv_pic_clr.setToolTip('Use built-in test pattern')
-        b_atv_pic_clr.clicked.connect(lambda: self.ed_atv_pic.clear())
-        b_atv_add = QPushButton('+ Add / Update')
-        b_atv_add.setObjectName('subtle')
+        self.ed_atv_pic.setPlaceholderText('Built-in test pattern (or pick .bmp / .png / .jpg)')
+        c.body.addWidget(FormRow('Picture', self._path_row(self.ed_atv_pic, self._atv_browse_pic, clear=True)))
+        act = QHBoxLayout()
+        act.setSpacing(8)
+        b_atv_add = button('Add / update', '', 'add')
         b_atv_add.clicked.connect(self._atv_add_station)
-        b_atv_rem = QPushButton('Remove')
-        b_atv_rem.setObjectName('subtle')
+        b_atv_rem = button('Remove', 'text', 'delete')
         b_atv_rem.clicked.connect(self._atv_remove_station)
-        b_atv_unplug = QPushButton('Unplug')
-        b_atv_unplug.setObjectName('subtle')
+        b_atv_unplug = button('Unplug antenna', 'outlined')
         b_atv_unplug.clicked.connect(self._atv_unplug)
-        b_atv_apply = QPushButton('Apply ATV')
-        b_atv_apply.setObjectName('primary')
+        b_atv_apply = button('Apply', 'filled', 'check')
         b_atv_apply.clicked.connect(lambda: self._atv_apply(True))
-        arow2.addWidget(QLabel('Picture:'))
-        arow2.addWidget(self.ed_atv_pic, 1)
-        arow2.addWidget(b_atv_pic)
-        arow2.addWidget(b_atv_pic_clr)
-        arow2.addWidget(b_atv_add)
-        arow2.addWidget(b_atv_rem)
-        arow2.addWidget(b_atv_unplug)
-        arow2.addWidget(b_atv_apply)
-        al.addLayout(arow2)
-
+        for b in (b_atv_add, b_atv_rem, b_atv_unplug):
+            act.addWidget(b)
+        act.addStretch(1)
+        act.addWidget(b_atv_apply)
+        c.body.addLayout(act)
+        c.body.addWidget(label('Stations', 'label'))
         self.list_atv = QListWidget()
-        self.list_atv.setMinimumHeight(54)
-        self.list_atv.setMaximumHeight(84)
+        self.list_atv.setMinimumHeight(90)
+        self.list_atv.setMaximumHeight(160)
         self.list_atv.currentRowChanged.connect(self._atv_select_row)
-        al.addWidget(self.list_atv)
+        c.body.addWidget(self.list_atv)
+        self.lbl_atv_status = label('No stations yet.', 'supporting', wrap=True)
+        c.body.addWidget(self.lbl_atv_status)
+        al.addWidget(c)
+        al.addStretch(1)
+        add_tab(atv_w, 'antenna', 'Antenna')
 
-        self.lbl_atv_status = QLabel('Tip: add one or more channels and click Apply ATV, then auto-tune in TV Menu → Channel.')
-        self.lbl_atv_status.setObjectName('dim')
-        al.addWidget(self.lbl_atv_status)
-        tabs.addTab(atv_w, 'Antenna (ATV)')
-
-        # 4. DTV (DVB-T)
-        dtv_w = QWidget()
-        dl = QVBoxLayout(dtv_w)
-        dl.setContentsMargins(14, 8, 14, 8)
-        dl.setSpacing(6)
-
-        drow1 = QHBoxLayout()
-        drow1.setSpacing(6)
+        # 5. DTV (DVB-T)
+        dtv_w, dl = tab_page()
+        c = Card('Digital (DVB-T)', 'One generated multiplex with a channel name, EPG title and picture. Apply, then re-tune in Menu → Channel.',
+                 icon_name='dtv', trailing=exp_pill())
         self.cb_dtv_ch = QComboBox()
         for lbl, mhz in [
             ('UHF Ch 47 (682 MHz)', 682.0), ('UHF Ch 21 (474 MHz)', 474.0),
@@ -597,62 +690,478 @@ class MainWindow(QMainWindow):
         self.sp_dtv_mhz.setValue(682.0)
         self.sp_dtv_mhz.setSuffix(' MHz')
         self.cb_dtv_ch.currentIndexChanged.connect(lambda: self.sp_dtv_mhz.setValue(float(self.cb_dtv_ch.currentData())))
+        r = QHBoxLayout()
+        r.setSpacing(8)
+        r.addWidget(self.cb_dtv_ch, 2)
+        r.addWidget(self.sp_dtv_mhz, 1)
+        c.body.addWidget(FormRow('Channel', r))
         self.ed_dtv_name = QLineEdit('Manta HD')
         self.ed_dtv_name.setPlaceholderText('Channel name (e.g. TVP 1)')
+        c.body.addWidget(FormRow('Service name', self.ed_dtv_name))
         self.ed_dtv_prog = QLineEdit('Live Broadcast')
         self.ed_dtv_prog.setPlaceholderText('EPG programme title')
-        drow1.addWidget(QLabel('Ch:'))
-        drow1.addWidget(self.cb_dtv_ch)
-        drow1.addWidget(self.sp_dtv_mhz)
-        drow1.addWidget(QLabel('Name:'))
-        drow1.addWidget(self.ed_dtv_name, 1)
-        drow1.addWidget(QLabel('EPG:'))
-        drow1.addWidget(self.ed_dtv_prog, 1)
-        dl.addLayout(drow1)
-
-        drow2 = QHBoxLayout()
-        drow2.setSpacing(6)
+        c.body.addWidget(FormRow('EPG title', self.ed_dtv_prog))
         self.ed_dtv_pic = QLineEdit()
-        self.ed_dtv_pic.setPlaceholderText('Picture: decoded .ts video (or pick .bmp/.png/.jpg)')
-        b_dtv_pic = QPushButton('Browse image…')
-        b_dtv_pic.setObjectName('subtle')
-        b_dtv_pic.clicked.connect(self._dtv_browse_pic)
-        b_dtv_pic_clr = QPushButton('×')
-        b_dtv_pic_clr.setObjectName('subtle')
-        b_dtv_pic_clr.setFixedWidth(28)
-        b_dtv_pic_clr.setToolTip('Clear picture (decode MPEG-2 from .ts)')
-        b_dtv_pic_clr.clicked.connect(lambda: self.ed_dtv_pic.clear())
+        self.ed_dtv_pic.setPlaceholderText('Decoded from the .ts (or pick .bmp / .png / .jpg)')
+        c.body.addWidget(FormRow('Picture', self._path_row(self.ed_dtv_pic, self._dtv_browse_pic, clear=True)))
         self.ed_dtv_ts = QLineEdit()
-        self.ed_dtv_ts.setPlaceholderText('Custom .ts (leave blank to auto-generate with Name/EPG)')
-        b_dtv_ts = QPushButton('Browse .ts…')
-        b_dtv_ts.setObjectName('subtle')
-        b_dtv_ts.clicked.connect(self._dtv_browse_ts)
-        b_dtv_ts_clr = QPushButton('×')
-        b_dtv_ts_clr.setObjectName('subtle')
-        b_dtv_ts_clr.setFixedWidth(28)
-        b_dtv_ts_clr.setToolTip('Auto-generate .ts from Name & EPG')
-        b_dtv_ts_clr.clicked.connect(lambda: self.ed_dtv_ts.clear())
-        b_dtv_apply = QPushButton('Apply DTV')
-        b_dtv_apply.setObjectName('primary')
+        self.ed_dtv_ts.setPlaceholderText('Generated from name + EPG (or pick your own .ts)')
+        c.body.addWidget(FormRow('Transport stream', self._path_row(self.ed_dtv_ts, self._dtv_browse_ts, clear=True)))
+        act = QHBoxLayout()
+        self.lbl_dtv_status = label('Edit the service, Apply, then re-tune in Menu → Channel.', 'supporting', wrap=True)
+        act.addWidget(self.lbl_dtv_status, 1)
+        b_dtv_apply = button('Apply', 'filled', 'check')
         b_dtv_apply.clicked.connect(self._dtv_apply)
-        drow2.addWidget(QLabel('Pic:'))
-        drow2.addWidget(self.ed_dtv_pic, 1)
-        drow2.addWidget(b_dtv_pic)
-        drow2.addWidget(b_dtv_pic_clr)
-        drow2.addWidget(QLabel('.ts:'))
-        drow2.addWidget(self.ed_dtv_ts, 1)
-        drow2.addWidget(b_dtv_ts)
-        drow2.addWidget(b_dtv_ts_clr)
-        drow2.addWidget(b_dtv_apply)
-        dl.addLayout(drow2)
-
-        self.lbl_dtv_status = QLabel('Edit Channel Name, EPG title & Picture, click Apply DTV, then re-tune in Menu → Channel.')
-        self.lbl_dtv_status.setObjectName('dim')
-        dl.addWidget(self.lbl_dtv_status)
+        act.addWidget(b_dtv_apply)
+        c.body.addLayout(act)
+        dl.addWidget(c)
         dl.addStretch(1)
-        tabs.addTab(dtv_w, 'DTV')
+        add_tab(dtv_w, 'dtv', 'DTV')
 
+        self._input_tabs = tabs
+        m3.on_theme_changed(self._refresh_tab_icons)
+        self._refresh_tab_icons()
         return tabs
+
+    def _refresh_tab_icons(self):
+        for i, name in self._input_tab_icons:
+            self._input_tabs.setTabIcon(i, m3.icon(name, m3.S['on_surface_variant'], 18))
+
+    def _path_row(self, edit, browse, clear=False):
+        r = QHBoxLayout()
+        r.setSpacing(6)
+        r.addWidget(edit, 1)
+        if clear:
+            bc = button('', 'icon', 'close', 'Clear')
+            bc.clicked.connect(edit.clear)
+            r.addWidget(bc)
+        b = button('Browse…', 'outlined')
+        b.clicked.connect(browse)
+        r.addWidget(b)
+        return r
+
+    def _browse_picture_into(self, edit):
+        p, _ = QFileDialog.getOpenFileName(self, 'Input picture', str(REPO), 'Images (*.bmp *.png *.jpg *.jpeg);;All files (*)')
+        if p:
+            edit.setText(p)
+
+    def _line_toggle(self, sid, on):
+        mode, pic, sw, plug, unplug, text = self.line_rows[sid]
+        if not self.session.running():
+            if on:
+                sw.blockSignals(True)
+                sw.setChecked(False)
+                sw.blockSignals(False)
+                self.lbl_line_status.setText('Start the TV first, then plug %s.' % text)
+            return
+        if on:
+            bmp = _ensure_bmp(pic.text().strip()).replace('\\', '/')
+            fns = plug(mode.currentData() if mode is not None else '', bmp)
+        else:
+            fns = unplug
+        for fn in fns:
+            self.session.send_key(fn)
+        self.lbl_line_status.setText('%s %s: %s' % (text, 'plugged' if on else 'unplugged', ', '.join(fns)))
+        self.log_line('[UI] Sent ' + ', '.join(fns))
+
+    # ------------------------------------------------------------------ Machine page
+    def _build_machine_page(self):
+        sa, lay = self._page('Machine', 'Which TV to emulate and how it boots. Changes apply at the next Start.')
+
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(16)
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        cols.addLayout(left, 1)
+        cols.addLayout(right, 1)
+        lay.addLayout(cols)
+
+        g = Card('Board & firmware', 'The original firmware image runs unmodified.', icon_name='tv')
+        self.cb_board = QComboBox()
+        for key, b in BOARDS.items():
+            self.cb_board.addItem(b['label'], key)
+        self.cb_board.currentIndexChanged.connect(self.board_changed)
+        g.body.addWidget(FormRow('Board', self.cb_board, label_width=110))
+        self.ed_fw = QLineEdit()
+        self.ed_fw.setPlaceholderText('work/firmware-original.bin (default)')
+        self.ed_fw.editingFinished.connect(self.firmware_changed)
+        g.body.addWidget(FormRow('Firmware', self._path_row(self.ed_fw, self.browse_firmware), label_width=110))
+        self.lbl_fw = QLabel('')
+        self.lbl_fw.setWordWrap(True)
+        g.body.addWidget(self.lbl_fw)
+        left.addWidget(g)
+
+        self.grp_mstar_boot = Card('Boot & speed', icon_name='power')
+        g = self.grp_mstar_boot
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem('Instant (saved state)', 'snapshot')
+        self.cb_mode.addItem('Cold boot (from reset)', 'cold')
+        self.cb_mode.currentIndexChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('Start', self.cb_mode, label_width=110))
+        self.cb_snap = QComboBox()
+        self.cb_snap.setEditable(True)
+        for s in sorted((REPO / 'work' / 'checkpoints').glob('*.snap')):
+            self.cb_snap.addItem(s.name, str(s))
+        rr = QHBoxLayout()
+        rr.setSpacing(6)
+        rr.addWidget(self.cb_snap, 1)
+        bs = button('Browse…', 'outlined')
+        bs.clicked.connect(self.browse_snapshot)
+        rr.addWidget(bs)
+        g.body.addWidget(FormRow('Saved state', rr, label_width=110))
+        self.cb_engine = QComboBox()
+        self.cb_engine.addItem('Native (recompiled, fastest)', 'native')
+        self.cb_engine.addItem('Interpreter (any firmware)', 'interpreter')
+        self.cb_engine.currentIndexChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('Engine', self.cb_engine, label_width=110))
+        self.cb_cpi = QComboBox()
+        for n, speed in (
+            (16, 'fastest TV clock · ~4x real-time'),
+            (8, 'fast TV clock · ~2x real-time'),
+            (4, '1x real-time'),
+            (2, 'slow TV clock'),
+            (1, 'very slow (16x slower TV clock)'),
+        ):
+            self.cb_cpi.addItem('%d cpi (%s)' % (n, speed), n)
+        g.body.addWidget(FormRow('Clock', self.cb_cpi, label_width=110))
+        self.sp_budget = QComboBox()
+        for gig in (1, 2, 4, 8, 16, 32, 64, 128):
+            self.sp_budget.addItem('%d G instructions' % gig, float(gig))
+        self.sp_budget.addItem('Unlimited', 0.0)
+        g.body.addWidget(FormRow('Run limit', self.sp_budget, label_width=110))
+        self.chk_boot_logo = Switch('Boot logo', 'Hardware JPEG decoder shows the native JPD boot logo')
+        self.chk_boot_logo.setChecked(True)
+        g.body.addWidget(self.chk_boot_logo)
+        self.lbl_stock = QLabel('')
+        self.lbl_stock.setWordWrap(True)
+        self.lbl_stock.hide()
+        g.body.addWidget(self.lbl_stock)
+        left.addWidget(g)
+
+        self.grp_sunplus = Card('Sunplus SPHE8600', 'Options for the Sunplus boards.', icon_name='tune')
+        sf = self.grp_sunplus
+        self.cb_sp_lang = QComboBox()
+        for lbl, code in (
+            ('Flash default', -1),
+            ('English (Country 1)', 1),
+            ('Polish (Country 6)', 6),
+            ('Russian (Country 11)', 11),
+            ('German (Country 2)', 2),
+            ('French (Country 3)', 3),
+            ('Italian (Country 4)', 4),
+            ('Spanish (Country 5)', 5),
+        ):
+            self.cb_sp_lang.addItem(lbl, code)
+        sf.body.addWidget(FormRow('OSD language', self.cb_sp_lang, label_width=110))
+        self.chk_sp_logo = Switch('Boot logo', 'Show the flash JPEG boot logo while booting')
+        self.chk_sp_logo.setChecked(True)
+        sf.body.addWidget(self.chk_sp_logo)
+        sf.body.addWidget(label('Tip: press EXIT to close the first menu, then SOURCE for Input Select (DTV/ATV/HDMI/Media). '
+                                'The live UART output streams into Log.', 'supporting', wrap=True))
+        left.addWidget(self.grp_sunplus)
+        left.addStretch(1)
+
+        self.grp_mstar_disp = Card('Picture', icon_name='image')
+        g = self.grp_mstar_disp
+        self.cb_signal = QComboBox()
+        self.cb_signal.addItem('No signal (stock TV)', 'none')
+        self.cb_signal.addItem('PAL colour-bar test signal (EXPLORATORY)', 'pal-test')
+        self.cb_signal.currentIndexChanged.connect(self._signal_changed)
+        g.body.addWidget(FormRow('Boot ATV', self.cb_signal, label_width=110))
+        self.cb_plane = QComboBox()
+        for lbl, val in (
+            ('Follow the TV\'s Blue Screen setting', 'setting'),
+            ('Black', 'black'),
+            ('Blue', 'blue'),
+            ('Checker (OSD only)', 'none'),
+        ):
+            self.cb_plane.addItem(lbl, val)
+        g.body.addWidget(FormRow('Video plane', self.cb_plane, label_width=110))
+        self.cb_key = QComboBox()
+        for lbl, val in (('Edge only', 'edge'), ('Off (opaque)', 'none'), ('All black', 'full')):
+            self.cb_key.addItem(lbl, val)
+        g.body.addWidget(FormRow('Colour key', self.cb_key, label_width=110))
+        self.cb_rate = QComboBox()
+        for lbl, val in (('60 fps', 'smooth'), ('30 fps', 'normal'), ('15 fps', 'economy'), ('5 fps (fastest CPU)', 'minimal')):
+            self.cb_rate.addItem(lbl, val)
+        g.body.addWidget(FormRow('Frame cap', self.cb_rate, label_width=110))
+        self.chk_menu = Switch('Keep OSD menus open', 'EXPLORATORY: disables the menus\' own auto-exit')
+        g.body.addWidget(self.chk_menu)
+        right.addWidget(g)
+
+        g = Card('Appearance', 'How this app looks. Saved with your settings.', icon_name='dark')
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.seg_theme = QButtonGroup(self)
+        for i, (mode, text) in enumerate((('system', 'Follow Windows'), ('light', 'Light'), ('dark', 'Dark'))):
+            b = button(text, ('segmentLeft', 'segment', 'segmentRight')[i])
+            b.setCheckable(True)
+            b.setProperty('mode', mode)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.clicked.connect(lambda _=False, md=mode: self.set_theme(md))
+            self.seg_theme.addButton(b)
+            seg.addWidget(b)
+        self.seg_theme.setExclusive(True)
+        g.body.addWidget(FormRow('Theme', seg, label_width=110))
+        right.addWidget(g)
+        right.addStretch(1)
+        return sa
+
+    # ------------------------------------------------------------------ Flags page
+    def _build_flags_page(self):
+        sa, lay = self._page('Flags', 'Every command-line flag the next Start will pass to the emulator. Switch one off to remove it, or add your own.')
+        c = Card()
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.ed_flag_filter = QLineEdit()
+        self.ed_flag_filter.setObjectName('search')
+        self.ed_flag_filter.setPlaceholderText('Search flags (e.g. dtv, miu, avd)')
+        self.ed_flag_filter.addAction(m3.icon('search', m3.S['on_surface_variant'], 18), QLineEdit.LeadingPosition)
+        self.ed_flag_filter.textChanged.connect(self._filter_flags_list)
+        b_fl_refresh = button('Refresh', 'text', 'restart')
+        b_fl_refresh.clicked.connect(self.refresh_flags_ui)
+        top.addWidget(self.ed_flag_filter, 1)
+        top.addWidget(b_fl_refresh)
+        c.body.addLayout(top)
+        self.lbl_flag_summary = label('', 'supporting')
+        c.body.addWidget(self.lbl_flag_summary)
+        self.list_flags = QListWidget()
+        self.list_flags.setMinimumHeight(360)
+        self.list_flags.itemChanged.connect(self._on_flag_toggled)
+        c.body.addWidget(self.list_flags, 1)
+        add_row = QHBoxLayout()
+        add_row.setSpacing(8)
+        self.ed_flag_add = QLineEdit()
+        self.ed_flag_add.setPlaceholderText('Add a custom flag (e.g. --my-flag value)')
+        self.ed_flag_add.returnPressed.connect(self._add_custom_flag)
+        b_add = button('Add', 'filled', 'add')
+        b_add.clicked.connect(self._add_custom_flag)
+        add_row.addWidget(self.ed_flag_add, 1)
+        add_row.addWidget(b_add)
+        c.body.addLayout(add_row)
+        bot = QHBoxLayout()
+        b_rm = button('Remove selected', 'outlined', 'delete')
+        b_rm.clicked.connect(self._remove_selected_custom_flag)
+        b_rst = button('Reset all overrides', 'text')
+        b_rst.clicked.connect(self._reset_flag_overrides)
+        bot.addWidget(b_rm)
+        bot.addWidget(b_rst)
+        bot.addStretch(1)
+        c.body.addLayout(bot)
+        c.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        lay.addWidget(c, 1)
+        return sa
+
+    # ------------------------------------------------------------------ Hardware page
+    def _build_hardware_page(self):
+        sa, lay = self._page('Hardware', 'The emulator binary and the emulated board\'s memory and clocks. Non-stock values ignore saved states.')
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(16)
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        cols.addLayout(left, 1)
+        cols.addLayout(right, 1)
+        lay.addLayout(cols)
+
+        g = Card('Emulator binary', 'Picked automatically; the flags shown on Flags are filtered to what it supports.', icon_name='memory')
+        emu_row = QHBoxLayout()
+        emu_row.setSpacing(6)
+        self.cb_emu = QComboBox()
+        self.cb_emu.setEditable(True)
+        for cnd in emulator_candidates():
+            self.cb_emu.addItem(cnd)
+        self.cb_emu.currentTextChanged.connect(self.update_binary_badge)
+        b_auto = button('Auto', 'outlined')
+        b_auto.clicked.connect(self._auto_pick_emulator)
+        b_br = button('Browse…', 'outlined')
+        b_br.clicked.connect(self._browse_emulator)
+        emu_row.addWidget(self.cb_emu, 1)
+        emu_row.addWidget(b_auto)
+        emu_row.addWidget(b_br)
+        g.body.addLayout(emu_row)
+        self.lbl_emu = QLabel('')
+        self.lbl_emu.setWordWrap(True)
+        g.body.addWidget(self.lbl_emu)
+        left.addWidget(g)
+
+        g = Card('Performance & board flags', icon_name='flag')
+        self.chk_fastjit = Switch('Fast JIT', 'EXPLORATORY: 3-5x faster interpreter on custom firmware, not strict')
+        g.body.addWidget(self.chk_fastjit)
+        self.cb_bringup = QComboBox()
+        self.cb_bringup.addItem('Manta (clean, no Blaupunkt flags)', 'manta')
+        self.cb_bringup.addItem('Blaupunkt / OKbin (exploratory BP flags)', 'blaupunkt')
+        self.cb_bringup.addItem('None (raw profile only)', 'none')
+        g.body.addWidget(FormRow('Bring-up flags', self.cb_bringup, label_width=120))
+        self.ed_nv = QLineEdit()
+        self.ed_nv.setPlaceholderText('Optional NVRAM file')
+        g.body.addWidget(FormRow('NVRAM', self.ed_nv, label_width=120))
+        left.addWidget(g)
+        left.addStretch(1)
+
+        g = Card('Memory & clocks', icon_name='tune')
+        self.cb_ram = QComboBox()
+        for mb in (0, 64, 128, 192, 256, 352):
+            self.cb_ram.addItem('%d MB%s' % (128 + mb, ' (stock)' if mb == 128 else ''), mb)
+        self.cb_ram.currentIndexChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('Total RAM', self.cb_ram, label_width=120))
+        self.cb_ram0 = QComboBox()
+        for mb in (2, 4, 8, 16, 32, 48, 64, 96, 128):
+            self.cb_ram0.addItem('%d MB%s' % (mb, ' (stock)' if mb == 128 else ''), mb)
+        self.cb_ram0.currentIndexChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('MIU0 bank', self.cb_ram0, label_width=120))
+        self.sp_pm = QSpinBox()
+        self.sp_pm.setRange(1, 4096)
+        self.sp_pm.valueChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('PM51 divider', self.sp_pm, label_width=120))
+        self.sp_or = QSpinBox()
+        self.sp_or.setRange(1, 4096)
+        self.sp_or.valueChanged.connect(self.refresh_enabled)
+        g.body.addWidget(FormRow('OR1K divider', self.sp_or, label_width=120))
+        right.addWidget(g)
+        right.addStretch(1)
+        return sa
+
+    def _browse_emulator(self):
+        p, _ = QFileDialog.getOpenFileName(self, 'Emulator binary', str(REPO), 'Programs (*.exe);;All files (*)')
+        if p:
+            self.cb_emu.setEditText(p)
+            self.update_binary_badge()
+
+    # ------------------------------------------------------------------ Log page
+    def _build_log_page(self):
+        page = QWidget()
+        page.setObjectName('page')
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(32, 24, 32, 24)
+        lay.setSpacing(12)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        col.addWidget(label('Log', 'display'))
+        col.addWidget(label('Emulator output, UART and what this app sent.', 'supporting'))
+        head.addLayout(col, 1)
+        b = button('Copy', 'outlined', 'copy')
+        b.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.log.toPlainText()))
+        head.addWidget(b, 0, Qt.AlignBottom)
+        b = button('Save…', 'outlined', 'save')
+        b.clicked.connect(self.save_log)
+        head.addWidget(b, 0, Qt.AlignBottom)
+        b = button('Clear', 'text', 'delete')
+        b.clicked.connect(lambda: self.log.clear())
+        head.addWidget(b, 0, Qt.AlignBottom)
+        lay.addLayout(head)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        f = QFont('Cascadia Mono')
+        f.setStyleHint(QFont.Monospace)
+        f.setFamilies(['Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', 'monospace'])
+        f.setPointSize(9)
+        self.log.setFont(f)
+        lay.addWidget(self.log, 1)
+        return page
+
+    def save_log(self):
+        p, _ = QFileDialog.getSaveFileName(self, 'Save log', 'manta-log-%s.txt' % time.strftime('%Y%m%d-%H%M%S'), 'Text (*.txt)')
+        if p:
+            Path(p).write_text(self.log.toPlainText(), encoding='utf-8')
+
+    # ------------------------------------------------------------------ About page
+    def _build_about_page(self):
+        sa, lay = self._page('About')
+        hero = QFrame()
+        hero.setObjectName('hero')
+        hv = QVBoxLayout(hero)
+        hv.setContentsMargins(28, 24, 28, 24)
+        hv.setSpacing(6)
+        hv.addWidget(label('TV Firmware Emulator', 'headline'))
+        hv.addWidget(label('Version %s' % VERSION, 'titleSmall'))
+        hv.addWidget(label('Boots the original, unmodified firmware of Manta and related TVs (MStar MSD309, Sunplus SPHE8600) on emulated '
+                           'hardware. Strict by default: unknown hardware stays unknown, and every guessed model is labelled EXPLORATORY.', '', wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_update = button('Check for updates', 'filled', 'update')
+        self.btn_update.clicked.connect(self.check_updates)
+        self.btn_update.setEnabled(updater is not None)
+        row.addWidget(self.btn_update)
+        b = button('Keyboard bindings', '', 'keyboard')
+        b.clicked.connect(self.show_bindings)
+        row.addWidget(b)
+        row.addStretch(1)
+        hv.addSpacing(8)
+        hv.addLayout(row)
+        lay.addWidget(hero)
+
+        c = Card('Keyboard shortcuts', icon_name='keyboard')
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(6)
+        for i, (k, d) in enumerate((
+            ('F5', 'Start'), ('Shift+F5', 'Stop'), ('Ctrl+F5', 'Restart'), ('Ctrl+P', 'Pause / resume'),
+            ('F11', 'Full screen'), ('Ctrl+S', 'Save screenshot'), ('Ctrl+Shift+C', 'Copy screenshot'), ('Ctrl+O', 'Open firmware'),
+            ('Ctrl+1 … 7', 'Go to a page'), ('Esc', 'EXIT on the remote (keyboard mode)'),
+        )):
+            grid.addWidget(label(k, 'titleSmall'), i // 2, (i % 2) * 2)
+            grid.addWidget(label(d, 'supporting'), i // 2, (i % 2) * 2 + 1)
+        grid.setColumnMinimumWidth(1, 220)
+        grid.setColumnStretch(4, 1)
+        c.body.addLayout(grid)
+        lay.addWidget(c)
+        c = Card('Viewport', 'GPU (QOpenGLWidget)' if _GPU_VIEWPORT else 'Software rendering (QPainter)', icon_name='tv')
+        lay.addWidget(c)
+        lay.addStretch(1)
+        return sa
+
+    def check_updates(self):
+        if updater is not None:
+            updater.check_for_updates(self)
+
+    # ------------------------------------------------------------------ actions (shortcuts + overflow menu; no menu bar in M3)
+    def _build_actions(self):
+        def act(text, fn, sc=None, menu=None, checkable=False):
+            a = QAction(text, self)
+            if sc:
+                a.setShortcut(QKeySequence(sc))
+                a.setShortcutContext(Qt.ApplicationShortcut)
+            a.setCheckable(checkable)
+            a.triggered.connect(fn)
+            self.addAction(a)
+            if menu is not None:
+                menu.addAction(a)
+            return a
+
+        m = QMenu(self)
+        act('Open firmware image…', self.browse_firmware, 'Ctrl+O', m)
+        act('Save screenshot…', self.save_picture, 'Ctrl+S', m)
+        act('Copy screenshot', self.copy_picture, 'Ctrl+Shift+C', m)
+        m.addSeparator()
+        act('Save profile…', self.save_profile, None, m)
+        act('Load profile…', self.load_profile, None, m)
+        m.addSeparator()
+        act('Always on top', self.toggle_on_top, None, m, checkable=True)
+        act('Full screen', self.toggle_fullscreen, 'F11', m)
+        m.addSeparator()
+        act('Check for updates…', self.check_updates, None, m).setEnabled(updater is not None)
+        act('About', lambda: self.go('about'), None, m)
+        m.addSeparator()
+        act('Quit', self.close, 'Ctrl+Q', m)
+        self.btn_more.setMenu(m)
+
+        act('Start', self.start, 'F5')
+        act('Stop', self.session.stop, 'Shift+F5')
+        act('Restart', self.restart, 'Ctrl+F5')
+        act('Pause / Resume', lambda: self.btn_pause.toggle() if self.btn_pause.isEnabled() else None, 'Ctrl+P')
+        for i in range(len(self.PAGES)):
+            act('Page %d' % (i + 1), lambda _=False, n=i: self.rail.set_current(n), 'Ctrl+%d' % (i + 1))
+
+    def _on_speed(self, v):
+        if not self.btn_pause.isChecked():
+            self.speed_label.setText('%.1f M instr/s · ~%.0f MHz' % (v, v * self.run_cpi))
+            self.speed_label.show()
 
     # ------------------------------------------------------------------ Live Inputs handlers
     def _usb_choose_files(self):
@@ -860,374 +1369,6 @@ class MainWindow(QMainWindow):
         self.lbl_dtv_status.setText(f'Applied live: {mhz:g} MHz · {ts_label}{pic_note}')
         self.log_line(f'[UI] Sent input-picture={pic or "(built-in)"}, dtv-stations={spec}')
 
-    # ------------------------------------------------------------------ Toolbar
-    def _build_toolbar(self):
-        tb = QToolBar('Run')
-        tb.setMovable(False)
-        self.addToolBar(tb)
-
-        self.btn_start = QPushButton('▶  Start')
-        self.btn_start.setObjectName('go')
-        self.btn_start.clicked.connect(self.start)
-
-        self.btn_stop = QPushButton('■  Stop')
-        self.btn_stop.setObjectName('stop')
-        self.btn_stop.clicked.connect(self.session.stop)
-
-        self.btn_pause = QPushButton('❚❚  Pause')
-        self.btn_pause.setCheckable(True)
-        self.btn_pause.toggled.connect(self.toggle_pause)
-
-        self.btn_restart = QPushButton('↻  Restart')
-        self.btn_restart.clicked.connect(self.restart)
-
-        for b in (self.btn_start, self.btn_stop, self.btn_pause, self.btn_restart):
-            tb.addWidget(b)
-
-        tb.addSeparator()
-
-        self.cb_scale = QComboBox()
-        for label, v in (('Fit', 'fit'), ('Integer', 'integer'), ('Stretch', 'stretch')):
-            self.cb_scale.addItem(label, v)
-        self.cb_scale.currentIndexChanged.connect(self._scale)
-        tb.addWidget(self.cb_scale)
-
-        self.chk_smooth = QCheckBox('Smooth')
-        self.chk_smooth.setChecked(True)
-        self.chk_smooth.toggled.connect(self._smooth)
-        tb.addWidget(self.chk_smooth)
-
-        btn_shot = QPushButton('Screenshot')
-        btn_shot.setObjectName('subtle')
-        btn_shot.clicked.connect(self.save_picture)
-        tb.addWidget(btn_shot)
-
-        self.btn_inputs = QPushButton('Inputs')
-        self.btn_inputs.setObjectName('subtle')
-        self.btn_inputs.setCheckable(True)
-        self.btn_inputs.setChecked(True)
-        self.btn_inputs.toggled.connect(lambda on: self.inputs_panel.setVisible(on))
-        tb.addWidget(self.btn_inputs)
-
-        self.btn_log = QPushButton('Log')
-        self.btn_log.setObjectName('subtle')
-        self.btn_log.setCheckable(True)
-        self.btn_log.toggled.connect(lambda on: self.dock_log.setVisible(on))
-        tb.addWidget(self.btn_log)
-
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        tb.addWidget(spacer)
-
-        lab = QLabel('Input:')
-        lab.setObjectName('dim')
-        tb.addWidget(lab)
-        self.btn_keys = QPushButton('Keyboard')
-        self.btn_keys.setObjectName('mode')
-        self.btn_keys.setCheckable(True)
-        self.btn_mouse = QPushButton('Mouse')
-        self.btn_mouse.setObjectName('mode')
-        self.btn_mouse.setCheckable(True)
-        self.btn_keys.clicked.connect(lambda: self.set_remote_mode('keys'))
-        self.btn_mouse.clicked.connect(lambda: self.set_remote_mode('mouse'))
-        tb.addWidget(self.btn_keys)
-        tb.addWidget(self.btn_mouse)
-
-    # ------------------------------------------------------------------ Left Dock (TV / Flags / Hardware)
-    def _build_machine_dock(self):
-        dock = QDockWidget('Control')
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-
-        self.left_tabs = QTabWidget()
-
-        # ---------------- TAB 1: TV ----------------
-        tv_host = QWidget()
-        tv_lay = QVBoxLayout(tv_host)
-        tv_lay.setContentsMargins(10, 6, 10, 10)
-        tv_lay.setSpacing(6)
-
-        g = QGroupBox('Board & Firmware')
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        self.cb_board = QComboBox()
-        for key, b in BOARDS.items():
-            self.cb_board.addItem(b['label'], key)
-        self.cb_board.currentIndexChanged.connect(self.board_changed)
-        f.addRow('Board', self.cb_board)
-
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self.ed_fw = QLineEdit()
-        self.ed_fw.setPlaceholderText('work/firmware-original.bin (default)')
-        self.ed_fw.editingFinished.connect(self.firmware_changed)
-        b_fw = QPushButton('Browse…')
-        b_fw.setObjectName('subtle')
-        b_fw.clicked.connect(self.browse_firmware)
-        row.addWidget(self.ed_fw, 1)
-        row.addWidget(b_fw)
-        f.addRow('Firmware', row)
-
-        self.lbl_fw = QLabel('')
-        self.lbl_fw.setWordWrap(True)
-        f.addRow(self.lbl_fw)
-        tv_lay.addWidget(g)
-
-        self.grp_mstar_boot = QGroupBox('Boot & Speed')
-        g = self.grp_mstar_boot
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        self.cb_mode = QComboBox()
-        self.cb_mode.addItem('Instant snapshot', 'snapshot')
-        self.cb_mode.addItem('Cold boot (from reset)', 'cold')
-        self.cb_mode.currentIndexChanged.connect(self.refresh_enabled)
-        f.addRow('Start', self.cb_mode)
-
-        self.cb_snap = QComboBox()
-        self.cb_snap.setEditable(True)
-        for s in sorted((REPO / 'work' / 'checkpoints').glob('*.snap')):
-            self.cb_snap.addItem(s.name, str(s))
-        bs = QPushButton('…')
-        bs.setObjectName('subtle')
-        bs.setFixedWidth(32)
-        bs.clicked.connect(self.browse_snapshot)
-        rr = QHBoxLayout()
-        rr.setSpacing(6)
-        rr.addWidget(self.cb_snap, 1)
-        rr.addWidget(bs)
-        f.addRow('Snapshot', rr)
-
-        self.cb_engine = QComboBox()
-        self.cb_engine.addItem('Native (recompiled, fastest)', 'native')
-        self.cb_engine.addItem('Interpreter (any firmware)', 'interpreter')
-        self.cb_engine.currentIndexChanged.connect(self.refresh_enabled)
-        f.addRow('Engine', self.cb_engine)
-
-        self.cb_cpi = QComboBox()
-        for n, speed in (
-            (16, 'fastest TV clock · ~4x real-time'),
-            (8, 'fast TV clock · ~2x real-time'),
-            (4, '1x real-time'),
-            (2, 'slow TV clock'),
-            (1, 'very slow (16x slower TV clock)'),
-        ):
-            self.cb_cpi.addItem('%d cpi (%s)' % (n, speed), n)
-        f.addRow('Clock', self.cb_cpi)
-
-        self.sp_budget = QComboBox()
-        for gig in (1, 2, 4, 8, 16, 32, 64, 128):
-            self.sp_budget.addItem('%d G instr' % gig, float(gig))
-        self.sp_budget.addItem('Unlimited', 0.0)
-        f.addRow('Run limit', self.sp_budget)
-
-        self.chk_boot_logo = QCheckBox('Native JPD boot logo (hardware JPEG decoder)')
-        self.chk_boot_logo.setChecked(True)
-        f.addRow(self.chk_boot_logo)
-        tv_lay.addWidget(g)
-
-        self.grp_mstar_disp = QGroupBox('Display')
-        g = self.grp_mstar_disp
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        self.cb_signal = QComboBox()
-        self.cb_signal.addItem('No signal (stock TV)', 'none')
-        self.cb_signal.addItem('PAL colour-bar test signal', 'pal-test')
-        self.cb_signal.currentIndexChanged.connect(self._signal_changed)
-        f.addRow('Boot ATV', self.cb_signal)
-
-        self.cb_plane = QComboBox()
-        for label, v in (
-            ('Follow TV Blue-Screen', 'setting'),
-            ('Black', 'black'),
-            ('Blue', 'blue'),
-            ('Checker (OSD only)', 'none'),
-        ):
-            self.cb_plane.addItem(label, v)
-        f.addRow('Video plane', self.cb_plane)
-
-        self.cb_key = QComboBox()
-        for label, v in (('Edge only', 'edge'), ('Off (opaque)', 'none'), ('All black', 'full')):
-            self.cb_key.addItem(label, v)
-        f.addRow('Colour key', self.cb_key)
-
-        self.cb_rate = QComboBox()
-        for label, v in (('60 fps', 'smooth'), ('30 fps', 'normal'), ('15 fps', 'economy'), ('5 fps (fastest CPU)', 'minimal')):
-            self.cb_rate.addItem(label, v)
-        f.addRow('Frame cap', self.cb_rate)
-
-        self.chk_menu = QCheckBox('Keep OSD menu open (disable auto-exit)')
-        f.addRow(self.chk_menu)
-        tv_lay.addWidget(g)
-
-        self.grp_sunplus = QGroupBox('Sunplus SPHE8600 Options')
-        sf = QFormLayout(self.grp_sunplus)
-        sf.setVerticalSpacing(8)
-        self.cb_sp_lang = QComboBox()
-        for lbl, code in (
-            ('Flash default', -1),
-            ('English (Country 1)', 1),
-            ('Polish (Country 6)', 6),
-            ('Russian (Country 11)', 11),
-            ('German (Country 2)', 2),
-            ('French (Country 3)', 3),
-            ('Italian (Country 4)', 4),
-            ('Spanish (Country 5)', 5),
-        ):
-            self.cb_sp_lang.addItem(lbl, code)
-        sf.addRow('OSD Language', self.cb_sp_lang)
-        self.chk_sp_logo = QCheckBox('Show flash JPEG boot logo during boot')
-        self.chk_sp_logo.setChecked(True)
-        sf.addRow(self.chk_sp_logo)
-        sp_tip = QLabel('Tip: press EXIT to close the initial menu, then SOURCE for Input Select (DTV/ATV/HDMI/Media). Live UART streams in Log.')
-        sp_tip.setObjectName('dim')
-        sp_tip.setWordWrap(True)
-        sf.addRow(sp_tip)
-        tv_lay.addWidget(self.grp_sunplus)
-
-        self.lbl_stock = QLabel('')
-        self.lbl_stock.setWordWrap(True)
-        self.lbl_stock.hide()
-        tv_lay.addWidget(self.lbl_stock)
-        tv_lay.addStretch(1)
-
-        tv_scroll = QScrollArea()
-        tv_scroll.setWidgetResizable(True)
-        tv_scroll.setFrameShape(QFrame.NoFrame)
-        tv_scroll.setWidget(tv_host)
-        self.left_tabs.addTab(tv_scroll, 'TV')
-
-        # ---------------- TAB 2: Flags (ADD & REMOVE any CLI option!) ----------------
-        fl_w = QWidget()
-        fl = QVBoxLayout(fl_w)
-        fl.setContentsMargins(10, 8, 10, 10)
-        fl.setSpacing(8)
-
-        fl_top = QHBoxLayout()
-        self.ed_flag_filter = QLineEdit()
-        self.ed_flag_filter.setPlaceholderText('Search / filter flags (e.g. dtv, miu, avd)…')
-        self.ed_flag_filter.textChanged.connect(self._filter_flags_list)
-        b_fl_refresh = QPushButton('Refresh')
-        b_fl_refresh.setObjectName('subtle')
-        b_fl_refresh.clicked.connect(self.refresh_flags_ui)
-        fl_top.addWidget(self.ed_flag_filter, 1)
-        fl_top.addWidget(b_fl_refresh)
-        fl.addLayout(fl_top)
-
-        self.lbl_flag_summary = QLabel('')
-        self.lbl_flag_summary.setObjectName('dim')
-        fl.addWidget(self.lbl_flag_summary)
-
-        self.list_flags = QListWidget()
-        self.list_flags.itemChanged.connect(self._on_flag_toggled)
-        fl.addWidget(self.list_flags, 1)
-
-        add_row = QHBoxLayout()
-        self.ed_flag_add = QLineEdit()
-        self.ed_flag_add.setPlaceholderText('Add custom flag (e.g. --my-flag value)')
-        self.ed_flag_add.returnPressed.connect(self._add_custom_flag)
-        b_add = QPushButton('+ Add')
-        b_add.setObjectName('primary')
-        b_add.clicked.connect(self._add_custom_flag)
-        add_row.addWidget(self.ed_flag_add, 1)
-        add_row.addWidget(b_add)
-        fl.addLayout(add_row)
-
-        fl_bot = QHBoxLayout()
-        b_rm = QPushButton('Remove selected custom')
-        b_rm.setObjectName('subtle')
-        b_rm.clicked.connect(self._remove_selected_custom_flag)
-        b_rst = QPushButton('Reset overrides')
-        b_rst.setObjectName('subtle')
-        b_rst.clicked.connect(self._reset_flag_overrides)
-        fl_bot.addWidget(b_rm)
-        fl_bot.addWidget(b_rst)
-        fl.addLayout(fl_bot)
-
-        self.left_tabs.addTab(fl_w, 'Flags')
-
-        # ---------------- TAB 3: Hardware ----------------
-        adv_host = QWidget()
-        adv_lay = QVBoxLayout(adv_host)
-        adv_lay.setContentsMargins(10, 6, 10, 10)
-        adv_lay.setSpacing(6)
-
-        g = QGroupBox('Emulator Binary')
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        emu_row = QHBoxLayout()
-        emu_row.setSpacing(6)
-        self.cb_emu = QComboBox()
-        self.cb_emu.setEditable(True)
-        for c in emulator_candidates():
-            self.cb_emu.addItem(c)
-        self.cb_emu.currentTextChanged.connect(self.update_binary_badge)
-        b_auto = QPushButton('Auto')
-        b_auto.setObjectName('subtle')
-        b_auto.clicked.connect(self._auto_pick_emulator)
-        emu_row.addWidget(self.cb_emu, 1)
-        emu_row.addWidget(b_auto)
-        f.addRow(emu_row)
-
-        self.lbl_emu = QLabel('')
-        self.lbl_emu.setWordWrap(True)
-        f.addRow(self.lbl_emu)
-        adv_lay.addWidget(g)
-
-        g = QGroupBox('Memory & Clocks')
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        self.cb_ram = QComboBox()
-        for mb in (0, 64, 128, 192, 256, 352):
-            self.cb_ram.addItem('%d MB%s' % (128 + mb, ' (stock)' if mb == 128 else ''), mb)
-        self.cb_ram.currentIndexChanged.connect(self.refresh_enabled)
-        f.addRow('Total RAM', self.cb_ram)
-
-        self.cb_ram0 = QComboBox()
-        for mb in (2, 4, 8, 16, 32, 48, 64, 96, 128):
-            self.cb_ram0.addItem('%d MB%s' % (mb, ' (stock)' if mb == 128 else ''), mb)
-        self.cb_ram0.currentIndexChanged.connect(self.refresh_enabled)
-        f.addRow('MIU0 bank', self.cb_ram0)
-
-        self.sp_pm = QSpinBox()
-        self.sp_pm.setRange(1, 4096)
-        self.sp_pm.valueChanged.connect(self.refresh_enabled)
-        f.addRow('PM51 divider', self.sp_pm)
-
-        self.sp_or = QSpinBox()
-        self.sp_or.setRange(1, 4096)
-        self.sp_or.valueChanged.connect(self.refresh_enabled)
-        f.addRow('OR1K divider', self.sp_or)
-        adv_lay.addWidget(g)
-
-        g = QGroupBox('Performance & Board Flags')
-        f = QFormLayout(g)
-        f.setVerticalSpacing(8)
-        self.chk_fastjit = QCheckBox('Fast JIT (3-5x faster interpreter on custom firmware)')
-        f.addRow(self.chk_fastjit)
-        self.cb_bringup = QComboBox()
-        self.cb_bringup.addItem('Manta (clean, no Blaupunkt flags)', 'manta')
-        self.cb_bringup.addItem('Blaupunkt / OKbin (exploratory BP flags)', 'blaupunkt')
-        self.cb_bringup.addItem('None (raw profile only)', 'none')
-        f.addRow('Bring-up flags', self.cb_bringup)
-        self.ed_nv = QLineEdit()
-        self.ed_nv.setPlaceholderText('optional NVRAM file')
-        f.addRow('NVRAM', self.ed_nv)
-        adv_lay.addWidget(g)
-        adv_lay.addStretch(1)
-
-        adv_scroll = QScrollArea()
-        adv_scroll.setWidgetResizable(True)
-        adv_scroll.setFrameShape(QFrame.NoFrame)
-        adv_scroll.setWidget(adv_host)
-        self.left_tabs.addTab(adv_scroll, 'Hardware')
-
-        self.left_tabs.currentChanged.connect(lambda idx: self.refresh_flags_ui() if idx == 1 else None)
-
-        dock.setWidget(self.left_tabs)
-        dock.setMinimumWidth(340)
-        dock.setMaximumWidth(440)
-        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
-        self.dock_machine = dock
-
     # ------------------------------------------------------------------ Flags Tab logic (Add & Remove!)
     def refresh_flags_ui(self):
         st = self.collect_settings()
@@ -1247,14 +1388,14 @@ class MainWindow(QMainWindow):
             item.setCheckState(Qt.Unchecked if is_off else Qt.Checked)
             item.setData(Qt.UserRole, ('base', key))
             if is_off:
-                item.setForeground(QColor('#6e7681'))
+                item.setForeground(m3.alpha_hex(m3.S['on_surface'], 0.38))
             self.list_flags.addItem(item)
 
         for entry in customs:
             item = QListWidgetItem('[custom] ' + entry)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked)
-            item.setForeground(QColor(ACCENT))
+            item.setForeground(QColor(m3.S['primary']))
             item.setData(Qt.UserRole, ('custom', entry))
             self.list_flags.addItem(item)
 
@@ -1281,10 +1422,10 @@ class MainWindow(QMainWindow):
             if checked:
                 dis.discard(key)
                 dis.discard(key.split()[0])
-                item.setForeground(QColor('#e6edf3'))
+                item.setForeground(QColor(m3.S['on_surface']))
             else:
                 dis.add(key)
-                item.setForeground(QColor('#6e7681'))
+                item.setForeground(m3.alpha_hex(m3.S['on_surface'], 0.38))
             self.settings.disabled_flags = sorted(dis)
         elif kind == 'custom' and not checked:
             self.settings.custom_flags = [c for c in (self.settings.custom_flags or []) if c != key]
@@ -1320,110 +1461,6 @@ class MainWindow(QMainWindow):
         self.settings.disabled_flags = []
         self.settings.custom_flags = []
         self.refresh_flags_ui()
-
-    # ------------------------------------------------------------------ Right Dock & Log Dock
-    def _build_remote_dock(self):
-        dock = QDockWidget('Remote')
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-        host = QWidget()
-        lay = QVBoxLayout(host)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
-        self.remote = RemoteWidget(self.keymap_fns)
-        self.remote.keyPressed.connect(self.remote_key)
-        lay.addWidget(self.remote, 1)
-
-        self.lbl_remote = QLabel('')
-        self.lbl_remote.setObjectName('dim')
-        self.lbl_remote.setWordWrap(True)
-        lay.addWidget(self.lbl_remote)
-
-        self.mstar_pages_widget = QWidget()
-        row = QHBoxLayout(self.mstar_pages_widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        for text, fn in (('OSK (K)', 'OSK'), ('Net (N)', 'NET'), ('Web (B)', 'BROWSER')):
-            b = QPushButton(text)
-            b.setObjectName('subtle')
-            b.clicked.connect(lambda _=False, f=fn: self.remote_key(f))
-            row.addWidget(b)
-        lay.addWidget(self.mstar_pages_widget)
-
-        dock.setWidget(host)
-        dock.setMinimumWidth(260)
-        dock.setMaximumWidth(320)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.dock_remote = dock
-
-    def _build_log_dock(self):
-        dock = QDockWidget('Log')
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(2000)
-        self.log.setFont(QFont('Consolas', 9))
-        dock.setWidget(self.log)
-        self.addDockWidget(Qt.BottomDockWidgetArea, dock)
-        dock.visibilityChanged.connect(lambda vis: self.btn_log.setChecked(vis))
-        dock.hide()
-        self.dock_log = dock
-
-    def _build_menu(self):
-        mb = self.menuBar()
-        fm = mb.addMenu('&File')
-        for text, fn, sc in (
-            ('Open firmware image…', self.browse_firmware, 'Ctrl+O'),
-            ('Save screenshot…', self.save_picture, 'Ctrl+S'),
-            ('Copy screenshot', self.copy_picture, 'Ctrl+C'),
-        ):
-            a = QAction(text, self)
-            a.setShortcut(sc)
-            a.triggered.connect(fn)
-            fm.addAction(a)
-        fm.addSeparator()
-        for text, fn in (('Save profile…', self.save_profile), ('Load profile…', self.load_profile)):
-            a = QAction(text, self)
-            a.triggered.connect(fn)
-            fm.addAction(a)
-        fm.addSeparator()
-        a = QAction('Quit', self)
-        a.setShortcut('Ctrl+Q')
-        a.triggered.connect(self.close)
-        fm.addAction(a)
-
-        mm = mb.addMenu('&Machine')
-        for text, fn, sc in (
-            ('Start', self.start, 'F5'),
-            ('Stop', self.session.stop, 'Shift+F5'),
-            ('Restart', self.restart, 'Ctrl+F5'),
-            ('Pause / Resume', lambda: self.btn_pause.toggle(), 'Ctrl+P'),
-        ):
-            a = QAction(text, self)
-            a.setShortcut(sc)
-            a.triggered.connect(fn)
-            mm.addAction(a)
-
-        vm = mb.addMenu('&View')
-        a = QAction('Always on top', self)
-        a.setCheckable(True)
-        a.toggled.connect(self.toggle_on_top)
-        vm.addAction(a)
-        a = QAction('Full screen', self)
-        a.setShortcut('F11')
-        a.triggered.connect(self.toggle_fullscreen)
-        vm.addAction(a)
-        vm.addSeparator()
-        for dock in (self.dock_machine, self.dock_remote, self.dock_log):
-            vm.addAction(dock.toggleViewAction())
-
-        hm = mb.addMenu('&Help')
-        a = QAction('Keyboard bindings', self)
-        a.triggered.connect(self.show_bindings)
-        hm.addAction(a)
-        a = QAction('About', self)
-        a.triggered.connect(self.about)
-        hm.addAction(a)
-        import updater   # Help > Check for updates; quiet start-up check in the installed build
-        updater.install(self, hm)
 
     # ------------------------------------------------------------------ settings <-> UI
     def _auto_pick_emulator(self):
@@ -1478,7 +1515,7 @@ class MainWindow(QMainWindow):
         self.remote.set_mapped(self.keymap_fns)
         self.apply_settings_to_ui()
         self._update_remote_label()
-        self.setWindowTitle('TV Firmware Emulator %s — %s' % (VERSION, BOARDS[new]['label']))
+        self._update_titles()
 
     def apply_settings_to_ui(self):
         s = self.settings
@@ -1526,6 +1563,9 @@ class MainWindow(QMainWindow):
         self.chk_smooth.setChecked(s.interpolate)
         self._set_combo(self.cb_scale, s.scale_mode)
         self.set_remote_mode(s.remote_mode)
+        self.btn_remote_sheet.setChecked(s.show_remote)
+        for b in self.seg_theme.buttons():
+            b.setChecked(b.property('mode') == s.theme)
         self.update_binary_badge()
         self.firmware_changed()
 
@@ -1610,10 +1650,11 @@ class MainWindow(QMainWindow):
         self.grp_mstar_disp.setVisible(not is_sunplus)
         self.grp_sunplus.setVisible(is_sunplus)
         self.mstar_pages_widget.setVisible(not is_sunplus)
-        if hasattr(self, 'inputs_panel'):
-            self.inputs_panel.setVisible((not is_sunplus) and self.btn_inputs.isChecked())
-        if hasattr(self, 'btn_inputs'):
-            self.btn_inputs.setVisible(not is_sunplus)
+        if hasattr(self, 'nav_inputs'):
+            self.nav_inputs.setVisible(not is_sunplus)
+            if is_sunplus and self.stack.currentIndex() == self.PAGES.index('inputs'):
+                self.go('tv')
+        self._update_titles()
         orig = self.is_original()
         stock_code = orig or self.has_stock_code()
         board_image = self.settings.board != 'manta'
@@ -1683,16 +1724,29 @@ class MainWindow(QMainWindow):
         else:
             self.start()
 
+    def _set_state_chip(self, state):
+        kinds = {'idle': ('Off', 'statusChip'), 'starting': ('Starting…', 'badge_warn'), 'running': ('Running', 'badge_good'),
+                 'stopped': ('Stopped', 'badge_bad')}
+        txt, kind = kinds.get(state, (state, 'statusChip'))
+        if self.btn_pause.isChecked() and state == 'running':
+            txt, kind = 'Paused', 'badge_info'
+        self.state_label.setText('●  ' + txt)
+        self.state_label.setObjectName(kind)
+        self.state_label.style().unpolish(self.state_label)
+        self.state_label.style().polish(self.state_label)
+
+    def _update_titles(self):
+        b = BOARDS.get(self.settings.board, {})
+        name = b.get('label', 'TV')
+        short = name.split(' (')[0]
+        self.lbl_tv_title.setText(short)
+        sub = name[len(short):].strip(' ()') or 'original firmware'
+        self.lbl_tv_sub.setText(sub[:1].upper() + sub[1:])
+        self.setWindowTitle('TV Firmware Emulator %s — %s' % (VERSION, short))
+
     def on_state(self, state):
-        styles = {
-            'idle': ('● Idle', '#8b949e'),
-            'starting': ('● Starting…', '#fbbf24'),
-            'running': ('● Running', '#4ade80'),
-            'stopped': ('● Stopped', '#f87171'),
-        }
-        txt, col = styles.get(state, (state, '#8b949e'))
-        self.state_label.setText(txt)
-        self.state_label.setStyleSheet('color: %s; font-weight: 600;' % col)
+        self._last_state = state
+        self._set_state_chip(state)
         running = state in ('starting', 'running')
         self.btn_start.setEnabled(not running)
         self.btn_stop.setEnabled(running)
@@ -1700,13 +1754,23 @@ class MainWindow(QMainWindow):
         if not running and self.btn_pause.isChecked():
             self.btn_pause.setChecked(False)
         self.btn_restart.setEnabled(True)
+        m3.set_button_icon(self.btn_rail_power, 'stop' if running else 'power')
+        self.btn_rail_power.setToolTip('Stop the TV (Shift+F5)' if running else 'Start the TV (F5)')
+        if not running:
+            self.speed_label.hide()
+            self.fps_label.hide()
+        else:
+            self.fps_label.show()
         if state == 'stopped' and self.display.image is None:
-            self.display.set_message('Emulator stopped before showing a picture', 'See the Log panel below for details')
-            self.dock_log.show()
+            self.display.set_message('The emulator stopped before showing a picture', 'The log says why')
+            self.snackbar.show_message('The emulator stopped before showing a picture.', 'Open log', lambda: self.go('log'), ms=8000)
 
     def on_frame(self, img):
         self.display.smooth = self.chk_smooth.isChecked()
         self.display.set_image(img)
+        if self.stack.currentIndex() == self.PAGES.index('inputs'):
+            self.preview.smooth = True
+            self.preview.set_image(img)
 
     def on_info(self, label, desc, flags):
         if label:
@@ -1732,9 +1796,11 @@ class MainWindow(QMainWindow):
 
     def toggle_pause(self, on):
         self.session.set_paused(on)
-        self.btn_pause.setText('▶  Resume' if on else '❚❚  Pause')
+        self.btn_pause.setText('Resume' if on else 'Pause')
+        m3.set_button_icon(self.btn_pause, 'play' if on else 'pause')
         if on:
-            self.speed_label.setText('  paused')
+            self.speed_label.hide()
+        self._set_state_chip(getattr(self, '_last_state', 'idle'))
 
     def _scale(self):
         self.display.scale_mode = self.cb_scale.currentData()
@@ -1757,7 +1823,15 @@ class MainWindow(QMainWindow):
             self.apply_settings_to_ui()
 
     def toggle_fullscreen(self):
-        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+        """Full screen shows only the picture (Esc or F11 to leave in mouse mode; F11 always)."""
+        full = not self.isFullScreen()
+        self.go('tv') if full else None
+        self.rail.setVisible(not full)
+        self.remote_sheet.setVisible(not full and self.btn_remote_sheet.isChecked())
+        for w in self._tv_chrome:
+            w.setVisible(not full)
+        self.tv_page_layout.setContentsMargins(*((0, 0, 0, 0) if full else (24, 12, 24, 16)))
+        self.showFullScreen() if full else self.showNormal()
 
     def save_picture(self):
         if not self.display.image:
@@ -1765,10 +1839,12 @@ class MainWindow(QMainWindow):
         p, _ = QFileDialog.getSaveFileName(self, 'Save screenshot', 'manta-%s.png' % time.strftime('%Y%m%d-%H%M%S'), 'PNG (*.png)')
         if p:
             self.display.image.save(p)
+            self.snackbar.show_message('Screenshot saved: %s' % Path(p).name)
 
     def copy_picture(self):
         if self.display.image:
             QGuiApplication.clipboard().setImage(self.display.image)
+            self.snackbar.show_message('Screenshot copied to the clipboard', ms=2000)
 
     # ------------------------------------------------------------------ remote
     def set_remote_mode(self, mode):
@@ -1830,12 +1906,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, 'Keyboard bindings', '\n'.join(rows) + '\n\nEsc  EXIT\nK / N / B  OSK, Network, Browser (native engine)')
 
     def about(self):
-        QMessageBox.about(
-            self, 'About',
-            '<b>Manta LCD4214 Emulator %s</b><br>'
-            'MStar MSD309 / Titania4 original-firmware emulator & live control centre.<br>'
-            'Viewport: %s' % (VERSION, 'GPU (QOpenGLWidget)' if _GPU_VIEWPORT else 'Software'),
-        )
+        self.go('about')
 
     def closeEvent(self, e):
         self.collect_settings().save(SETTINGS_FILE)
@@ -1848,20 +1919,20 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
+
+
 def main():
+    if hasattr(Qt, 'HighDpiScaleFactorRoundingPolicy'):
+        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
-    app.setStyle('Fusion')
-    pal = QPalette()
-    pal.setColor(QPalette.Window, QColor('#0d1017'))
-    pal.setColor(QPalette.WindowText, QColor('#e6edf3'))
-    pal.setColor(QPalette.Base, QColor('#0b0e14'))
-    pal.setColor(QPalette.Text, QColor('#e6edf3'))
-    pal.setColor(QPalette.Button, QColor('#1d2433'))
-    pal.setColor(QPalette.ButtonText, QColor('#e6edf3'))
-    pal.setColor(QPalette.Highlight, QColor(ACCENT))
-    pal.setColor(QPalette.HighlightedText, QColor('#091017'))
-    app.setPalette(pal)
-    app.setStyleSheet(STYLE)
+    app.setApplicationName('TV Firmware Emulator')
+    app.setOrganizationName('MantaEmulator')
+    theme = Settings.load(SETTINGS_FILE).theme
+    m3.apply(app, theme)
+    try:   # follow Windows' light/dark switch while the theme is "Follow Windows"
+        app.styleHints().colorSchemeChanged.connect(lambda _s: m3.apply(app, w.settings.theme) if w.settings.theme == 'system' else None)
+    except AttributeError:
+        pass
     w = MainWindow()
     w.show()
     sys.exit(app.exec())
