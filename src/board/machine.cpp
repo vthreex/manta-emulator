@@ -3095,7 +3095,8 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
 //    switch while no signal is detected (0xFF); it clears it once a signal is found (ATV station locked: 0x26). VOL+/VOL- move the low bits.
 //  * audio input mux 1F2258D0 (also D4/EC): 0xAE on ATV, 0xAA on the analog line inputs (AV1, YPbPr seen), 0xAD on HDMI.
 //  * line input: the video path tells the connectors apart (SC bank 1 reg 0x02 bits 2:0 = 0 analog ADC: 1F204A04 = 0x6000 YPbPr,
-//    0x4000 VGA; = 4 CVBS/Y-C: 1F204A00 = 0x28 SCART, 0x18 S-Video, 0x08 AV1/AV2 with 1F204A08 = 0x0904 AV1, 0x0902 AV2).
+//    0x4000 VGA; = 4 CVBS/Y-C: Riu::selectedLineInput(), i.e. 1F204A00 = 0x28 SCART, 0x18 S-Video, 0x08 AV1/AV2 with 1F204A08 = 0x0904 AV1,
+//    0x0902 AV2, plus 1F204A0C).
 //    Observed after the firmware's own source switch to each input (host runs, docs/source-sound-model.md).
 std::string Msd309Machine::audibleSource() const {
   if (riu_.knownBits(0x1f225b18, 1) != 0xff || (riu_.storedValue(0x1f225b18, 1) & 0x80)) return {};
@@ -3115,14 +3116,9 @@ std::string Msd309Machine::soundSource() const {
     return adc == 0x6000 ? "ypbpr" : adc == 0x4000 ? "vga" : "";
   }
   if ((sel.value & 7) == 7) return hdmiAudibleSource();   // DVI: the HDMI video path with the analog audio input (docs/hdmi-input-model.md "Sound")
-  if ((sel.value & 7) == 4) {
-    if (riu_.knownBits(0x1f204a00, 1) != 0xff) return {};
-    const unsigned vd = riu_.storedValue(0x1f204a00, 1);
-    if (vd == 0x28) return "scart";
-    if (vd == 0x18) return "svideo";
-    if (vd != 0x08 || (riu_.knownBits(0x1f204a08, 1) != 0xff)) return {};
-    const unsigned pin = riu_.storedValue(0x1f204a08, 1);   // AV1 and AV2 share 1F204A00 = 0x08; 1F204A08 picks the pin: 0x04 AV1, 0x02 AV2
-    return pin == 0x04 ? "av1" : pin == 0x02 ? "av2" : "";
+  if ((sel.value & 7) == 4) {   // the line-input model's connector rule (Riu::selectedLineInput, docs/line-input-model.md)
+    const auto l = riu_.selectedLineInput();
+    return l == Riu::LineInput::None ? std::string() : std::string(Riu::lineInputName(l));
   }
   return {};
 }
