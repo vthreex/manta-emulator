@@ -341,7 +341,7 @@ def main():
         for (s, e) in chunk:
             name = "R_%08x" % s
             names.append(name)
-            lines.append("uint32_t %s(CPU* c, uint32_t pc){\n uint32_t* const r=c->r;\n for(;;){\n c->icount+=(0x%08xu-pc)>>2; LOOPCHK(c);\n switch(pc){" % (name, e))
+            lines.append("uint32_t %s(CPU* c, uint32_t pc){\n uint32_t* const r=c->r;\n for(;;){\n LOOPCHK(c); c->icount+=(0x%08xu-pc)>>2;\n switch(pc){" % (name, e))
             pcs = list(range(s, e, 4))
             k = 0
             while k < len(pcs):

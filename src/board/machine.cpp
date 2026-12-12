@@ -2897,7 +2897,7 @@ void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
       dtvAudio_->feedPacket(ts);
     }
     dtvAudio_->advance(virtualTime_.cycles(dispatches_));   // release the PCM that is due on the virtual clock
-    if (dtvAudio_->frames() && dtvAudio_->describe() != dtvAudioFormat_) {
+    if (dtvAudio_->frames() != dtvAudioFormatFrames_ && (dtvAudioFormatFrames_ = dtvAudio_->frames(), dtvAudio_->describe() != dtvAudioFormat_)) {   // describe() builds a string: only when new frames were decoded
       dtvAudioFormat_ = dtvAudio_->describe();
       std::fprintf(stderr, "EXPLORATORY DTV audio: PID %04x routed to the audio decoder by the firmware, decoded by minimp3: %s (firmware volume/mute not applied)\n",
                    unsigned(dtvAudioPid_), dtvAudioFormat_.c_str());
@@ -3130,7 +3130,7 @@ void Msd309Machine::publishPreview() const {
     options_.previewStore->publishOffscreen(std::move(off));
   }
   auto layers = collectGopLayers();
-  auto frame = composeGopPreview(layers,1920,1080,options_.videoPlaneBlackKey && !options_.videoPlane.empty(), options_.videoPlaneBlackKeyEdge);
+  auto frame = composeGopPreviewCached(gopComposeCache_,layers,1920,1080,options_.videoPlaneBlackKey && !options_.videoPlane.empty(), options_.videoPlaneBlackKeyEdge);
   if(options_.exploratoryGopIndexedPreview)frame.label+=" | ASSUMPTION: I8 palette is ARGB8888; GOP scaling uses nearest 12.12 sampling";
   if(options_.exploratoryGeHeight5Full)frame.label+=" | HYPOTHESIS: register 6F=height-5 copies full height";
   if(riu_.geBlendCopies)frame.label+=" | EXPLORATORY GE blend-copy model in use (not Titania4 behavior)";
@@ -3323,11 +3323,21 @@ void Msd309Machine::publishPreview() const {
       auto srcPix=[&](double ix,double iy)->uint32_t{ const unsigned sx=std::min<unsigned>(unsigned(std::max(0.0,ix)*inputPicture_.width/inW),inputPicture_.width-1),
         sy=std::min<unsigned>(unsigned(std::max(0.0,iy)*inputPicture_.height/inH),inputPicture_.height-1); return processedPicture_[size_t(sy)*inputPicture_.width+sx]; };
       frame.planeBgra.assign(size_t(frame.width)*frame.height,0xff000000u);
+      // 2D fast path: the source column depends only on x and the source row only on y, so both are computed once (same arithmetic as srcPix).
+      std::vector<int32_t> colSx;
+      if(!d3){ colSx.assign(frame.width,-1);
+        for(uint32_t x=0;x<frame.width;++x){ const double px=(x+0.5)*panelW/frame.width; if(px<x0||px>x1+1)continue;
+          const double ix=cx+(px-x0)*cw/(x1-x0+1); if(ix<0||ix>=inW)continue;
+          colSx[x]=int32_t(std::min<unsigned>(unsigned(std::max(0.0,ix)*inputPicture_.width/inW),inputPicture_.width-1)); } }
       for(uint32_t y=0;y<frame.height;++y){ const double py=(y+0.5)*panelH/frame.height; if(py<y0||py>y1+1)continue;
+        if(!d3){ const double iy=cy+(py-y0)*ch/(y1-y0+1); if(iy<0||iy>=inH)continue;
+          const unsigned sy=std::min<unsigned>(unsigned(std::max(0.0,iy)*inputPicture_.height/inH),inputPicture_.height-1);
+          const uint32_t* srcRow=processedPicture_.data()+size_t(sy)*inputPicture_.width; uint32_t* dst=frame.planeBgra.data()+size_t(y)*frame.width;
+          for(uint32_t x=0;x<frame.width;++x){ const int32_t sx=colSx[x]; if(sx>=0)dst[x]=srcRow[sx]; }
+          continue; }
         for(uint32_t x=0;x<frame.width;++x){ const double px=(x+0.5)*panelW/frame.width; if(px<x0||px>x1+1)continue;
           const double ix=cx+(px-x0)*cw/(x1-x0+1), iy=cy+(py-y0)*ch/(y1-y0+1);
           if(ix<0||iy<0||ix>=inW||iy>=inH)continue;
-          if(!d3){ frame.planeBgra[size_t(y)*frame.width+x]=srcPix(ix,iy); continue; }
           const double u=(ix-cx)/cw, v=(iy-cy)/ch; uint32_t e2[2];
           for(int e=0;e<2;++e){ const double col=std::min(d3Fetch-1,std::floor(u*d3Fetch)), row=std::min(d3Rows-1,std::floor(v*d3Rows)), idx=oE[e]+row*d3Pitch+col;
             const double fy=std::floor(idx/cw), fx=idx-fy*cw; e2[e]=srcPix(cx+fx,cy+std::min(fy,ch-1)); }

@@ -345,8 +345,10 @@ void Riu::configureExploratoryTspCpu(){
 }
 OrWord Riu::tspRawWord(uint32_t address)const{
   OrWord result{0,0,address};
-  for(unsigned i=0;i<4;++i){auto it=bytes_.find(tspPayloadKey(address<<1,i));
-    if(it!=bytes_.end()){result.value|=uint32_t(it->second.value)<<(8*i);result.known|=uint32_t(it->second.known)<<(8*i);}}
+  // Lanes of an ordinary filter-table word are consecutive keys (tspPayloadKey's generic case); only the split words remap per lane.
+  const uint32_t k0=tspPayloadKey(address<<1,0);const bool linear=k0>=0x83000000u;
+  for(unsigned i=0;i<4;++i){const RiuByte* b=bytes_.findPtr(linear?k0+i:tspPayloadKey(address<<1,i));
+    if(b){result.value|=uint32_t(b->value)<<(8*i);result.known|=uint32_t(b->known)<<(8*i);}}
   return result;
 }
 void Riu::bindTspTransport(){
@@ -544,9 +546,7 @@ OrWord Riu::tspCpuReadImpl(uint32_t a,unsigned n,bool fetch,uint8_t* kindOut){
     if(!orPeek_)event("or1k_register_read",a,n,v.value,"shared TSP register storage; unknown reset bits retain origin");return v;
   }
   if(a>=0x210000 && a<0x218000 && n==4 && !(a&3)){
-    OrWord v{0,0,a};
-    for(unsigned i=0;i<4;++i){auto it=bytes_.find(tspPayloadKey(a<<1,i));auto byte=it==bytes_.end()?RiuByte{}:it->second;
-      v.value|=uint32_t(byte.value)<<(i*8);v.known|=uint32_t(byte.known)<<(i*8);}
+    const OrWord v=tspRawWord(a);
     if(kindOut)*kindOut=2;
     if(!orPeek_)event("or1k_internal_read",a,n,v.value,"internal register aperture shared with MIPS indirect address<<1 transport; undefined reset bits remain invalid");return v;
   }

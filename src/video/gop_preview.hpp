@@ -152,6 +152,27 @@ inline GopPreviewFrame composeGopPreview(std::vector<GopLayer>& layers, uint32_t
   f.checksum = hash;
   return f;
 }
+// Host-side memo for the live preview: when the captured GOP layers (geometry, format, palette, scale and the guest bytes themselves) and the
+// options are identical to the previous call, the composed frame is identical too, so the previous result is returned instead of composing
+// again (e.g. DTV video changes every picture while the OSD layers stay the same). Presentation only; reads and writes no guest state.
+struct GopComposeCache {
+  std::vector<GopLayer> layers; uint32_t maxWidth = 0, maxHeight = 0; bool blackKey = false, blackKeyEdgeOnly = false, valid = false;
+  GopPreviewFrame frame;
+};
+inline bool sameGopLayer(const GopLayer& a, const GopLayer& b) {
+  return a.bank == b.bank && a.window == b.window && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.pitch == b.pitch &&
+         a.format == b.format && a.physical == b.physical && a.invalidBytes == b.invalidBytes && a.skipReason == b.skipReason &&
+         a.indexedOpaque == b.indexedOpaque && a.scaleStepX == b.scaleStepX && a.scaleStepY == b.scaleStepY && a.palette == b.palette && a.memory == b.memory;
+}
+inline GopPreviewFrame composeGopPreviewCached(GopComposeCache& c, std::vector<GopLayer>& layers, uint32_t maxWidth, uint32_t maxHeight, bool blackKey, bool blackKeyEdgeOnly) {
+  bool hit = c.valid && c.maxWidth == maxWidth && c.maxHeight == maxHeight && c.blackKey == blackKey && c.blackKeyEdgeOnly == blackKeyEdgeOnly && c.layers.size() == layers.size();
+  for (size_t i = 0; hit && i < layers.size(); ++i) hit = sameGopLayer(c.layers[i], layers[i]);
+  if (hit) return c.frame;
+  c.valid = false; c.layers = layers; c.maxWidth = maxWidth; c.maxHeight = maxHeight; c.blackKey = blackKey; c.blackKeyEdgeOnly = blackKeyEdgeOnly;
+  c.frame = composeGopPreview(layers, maxWidth, maxHeight, blackKey, blackKeyEdgeOnly);
+  c.valid = true;
+  return c.frame;
+}
 // Top-down 32-bit BGRA BMP of a composed preview frame (uncovered pixels are fully transparent black). Host-side export only.
 inline std::vector<uint8_t> previewFrameToBmp32(const GopPreviewFrame& f) {
   const uint32_t imageBytes = f.width * f.height * 4, header = 54;

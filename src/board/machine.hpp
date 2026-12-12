@@ -256,6 +256,7 @@ class Msd309Machine {
   mutable InputPicture inputPicture_;
   mutable std::vector<uint32_t> processedPicture_;   // inputPicture_ after the firmware-programmed colour pipeline (cache)
   mutable uint64_t processedKey_ = 0;
+  mutable GopComposeCache gopComposeCache_;   // live preview: skip recomposing unchanged GOP layers (presentation only)
   mutable std::string loadedPicture_;
   void setAtvStations(const std::string& spec);
   void vbiFeed();
@@ -266,7 +267,7 @@ class Msd309Machine {
   void mvdTick();                 // EXPLORATORY MVD "frame shown" interrupt while a DTV multiplex plays
   std::unique_ptr<Mpeg2Video> dtvVideo_; mutable uint64_t dtvVideoShown_ = 0; uint32_t dtvVideoPid_ = 0x1fff;   // EXPLORATORY MVD output model (src/video/mpeg2_video.hpp)
   void onDtvPacket(std::span<const uint8_t> ts);
-  std::unique_ptr<MpegAudio> dtvAudio_; uint32_t dtvAudioPid_ = 0x1fff; std::string dtvAudioFormat_;   // EXPLORATORY MAD output model (src/audio/mpeg_audio.hpp)
+  std::unique_ptr<MpegAudio> dtvAudio_; uint32_t dtvAudioPid_ = 0x1fff; std::string dtvAudioFormat_; uint64_t dtvAudioFormatFrames_ = 0;   // EXPLORATORY MAD output model (src/audio/mpeg_audio.hpp)
   struct WavOut; std::unique_ptr<WavOut> wav_;
   bool mvdPlaying_ = false; uint64_t mvdNextFrame_ = 0; uint16_t mvdStatus_ = 0; uint64_t mvdFrames_ = 0;             // EXPLORATORY DVB-T demodulator mailbox (docs/dtv-demod-model.md)
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)

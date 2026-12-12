@@ -42,6 +42,10 @@ struct CPU {
   // runs in the normal loop (interrupts, host services and time all keep working).
   struct { bool pending = false; uint32_t target = 0, a0 = 0, a1 = 0; } inject;
   bool injecting = false;
+  // In-run loop yield: a generated run's loop back-edge returns to run_guest once icount reaches run_stop, so timer/external interrupts, host
+  // services (TSP, IR, audio) and the step budget are honoured while the firmware spins in a loop that lives inside one recompiled run
+  // (e.g. the standby GPIO poll). run_guest/call_guest set it before every dispatch; it is always > icount at run entry.
+  uint64_t run_stop = ~0ull;
 };
 
 typedef uint32_t (*RunFn)(CPU*, uint32_t);
@@ -88,7 +92,7 @@ extern bool g_bus_touched;
 #define NOTE_STORE(p, n) do { if (g_store_n < 65536) { g_store_addr[g_store_n] = (p); g_store_len[g_store_n] = (n); ++g_store_n; } } while (0)
 #else
 #define NOTE_STORE(p, n) do {} while (0)
-#define LOOPCHK(c) do {} while (0)
+#define LOOPCHK(c) do { if (__builtin_expect((c)->icount >= (c)->run_stop, 0)) return pc; } while (0)
 #endif
 uint32_t bus_read(CPU* c, uint32_t a, unsigned n, uint32_t pc);
 void bus_write(CPU* c, uint32_t a, unsigned n, uint32_t v, uint32_t pc);

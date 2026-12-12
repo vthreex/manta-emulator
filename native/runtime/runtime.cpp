@@ -155,6 +155,7 @@ uint32_t call_guest(CPU& c, uint32_t pc, uint32_t a0, uint32_t a1, uint32_t a2, 
       if (hooks && hooks->entry_n && entry_hooked(c, hooks, pc)) { pc = c.r[31]; continue; }
       RunFn fn = run_fn(pc);
       if (!fn) BADPC(&c, pc);
+      c.run_stop = end;
       pc = fn(&c, pc);
     }
   } catch (int) {
@@ -209,6 +210,7 @@ uint64_t run_guest(CPU& c, uint32_t pc, uint64_t limit, RunHooks* hooks) {
         if (hooks->entry_n && ((entry_bloom >> ((cur_pc >> 2) & 63u)) & 1ull) && entry_hooked(c, hooks, cur_pc)) { cur_pc = c.r[31]; continue; }
         if (cur_pc == hooks->skip_pc) { c.r[2] = 0; cur_pc = c.r[31]; ++hooks->skip_count; continue; }   // exploratory skipped function: return to the caller
       }
+      c.run_stop = next_stop > c.icount ? next_stop : c.icount + 1;
       cur_pc = fn(&c, cur_pc);
       if (__builtin_expect(c.icount >= next_stop || c.injecting || c.inject.pending || c.wait || g_cp0_dirty || (irq_could_fire_ext && c.ext_irq), 0)) {
         if (has_after && (c.icount >= next_after || c.injecting || !after_mask)) {
