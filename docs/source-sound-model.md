@@ -17,7 +17,8 @@ stay silent until `Msd309Machine::hdmiAudibleSource()` is filled in). Code: `src
 * **Speaker mute** `1F225B18` bit 7. The firmware sets it with the MUTE key (0x26 -> 0xA6, also bit 7 of `1F225B44`/`1F225B4C`) and writes 0xFF
   on every switch to a source without a detected signal (NO SIGNAL); it clears it when a signal is found (ATV station locked: 0x26).
   The model plays only while bit 7 is clear, so the firmware's own mute and no-signal decisions are heard.
-* **Audio input mux** `1F2258D0` (also `D4`, `EC`): 0xAE on ATV, 0xAA on the analog line inputs, 0xAD on HDMI (research table).
+* **Audio input mux** `1F2258D0` (also `D4`, `EC`): 0xAE on ATV, 0xAA on the analog line inputs, 0xAD on HDMI (research table), 0xA8 on DTV
+  (so DTV, which shares the CVBS video path value and leaves `1F204A00/08` as they were, never matches a line input).
 * **Which connector** (line inputs share 0xAA): SC bank 1 reg 0x02 bits 2:0 = 0 (analog ADC) with `1F204A04` = 0x6000 YPbPr / 0x4000 VGA;
   = 4 (CVBS/Y-C) with `1F204A00` = 0x28 SCART, 0x18 S-Video, 0x08 AV1/AV2 told apart by `1F204A08` = 0x0904 AV1 / 0x0902 AV2.
   ATV uses the same video path as AV1; the audio mux tells them apart. ATV also needs a locked station (`atv-stations=...`).
@@ -28,6 +29,9 @@ stay silent until `Msd309Machine::hdmiAudibleSource()` is filled in). Code: `src
   `1F225B50` (table in the evidence), but their scale is not decoded, so applying them would be a guess.
 * One sound per source, not per ATV station.
 * PCM is released on the virtual 312 MHz clock (like the DTV models), so it follows emulated time, not the wall clock.
+
+The AV/S-Video/SCART line-signal work (PR #9) adds `Riu::selectedLineInput()` with the same `1F204A00/08` values (plus `1F204A0C`);
+once both are merged `soundSource()` can call it for the CVBS inputs.
 
 ## Limits today
 * The line inputs show NO SIGNAL until a line-signal model answers the AFEC/VD (AV/S-Video/SCART) or the ADC mode detector (YPbPr/VGA);
