@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.vthreex.manta.engine.EmulatorController
-import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
@@ -103,35 +102,35 @@ object InputWiring {
 /**
  * Switches the TV to a source the way a person would: the direct key where the remote has one, otherwise a direct key to the nearest
  * list neighbour that has one (so the list opens with a known highlight), then SOURCE, UP/DOWN to the target and OK.
- * The waits are wall-clock; if a slow phone lands on the wrong row, SOURCE + arrows on the remote finish the job.
+ * The waits are counted in guest dispatches on the emulator thread ([EmulatorController.keyScript]), not wall-clock: the firmware hides its
+ * Input Source list about 100M dispatches after the last key, so wall-clock waits landed on the anchor on a fast phone (AV 2 -> AV 1) and
+ * could race the switch on a slow one. Host check (android/tools/host_run.cpp, live state): every route below lands on its own row of the
+ * firmware's list, with these waits and also with all keys in one slice.
  */
 object SourceSwitcher {
     private const val SOURCE = 0x41; private const val UP = 0x0B; private const val DOWN = 0x0E; private const val OK = 0x0D
     /** Direct-key sources proven to complete their switch (docs/source-switching.md matrix). */
     private val ANCHORS = listOf(Source.AV1, Source.SVIDEO, Source.HDMI1)
-    private const val SETTLE_MS = 4000L      // direct switch completes in ~80M dispatches
-    private const val LIST_OPEN_MS = 1200L
-    private const val STEP_MS = 300L         // the list hides itself after ~100M dispatches without a key
+    private const val M = 1_000_000.0
+    private const val SETTLE = 20 * M      // anchor key -> SOURCE (the list already highlights the new source at once on the host)
+    private const val LIST_OPEN = 15 * M   // SOURCE -> first arrow
+    private const val STEP = 4 * M         // between arrows and before OK; the list hides itself ~100M dispatches after a key
 
     var busy by mutableStateOf<Source?>(null)
         private set
 
-    private fun send(raw: Int) = EmulatorController.key("raw=0x%02x".format(raw))
+    private fun raw(k: Int) = "raw=0x%02x".format(k)
 
     fun switchTo(src: Source) {
-        src.directKey?.let { send(it); return }
         if (busy != null) return
+        src.directKey?.let { EmulatorController.key(raw(it)); return }
         val anchor = ANCHORS.minBy { abs(it.listIndex - src.listIndex) }
         val steps = src.listIndex - anchor.listIndex
+        val keys = mutableListOf(0.0 to raw(anchor.directKey!!), SETTLE to raw(SOURCE))
+        repeat(abs(steps)) { i -> keys += (if (i == 0) LIST_OPEN else STEP) to raw(if (steps > 0) DOWN else UP) }
+        keys += STEP to raw(OK)
         busy = src
-        thread(name = "source-switch", isDaemon = true) {
-            try {
-                send(anchor.directKey!!); Thread.sleep(SETTLE_MS)
-                send(SOURCE); Thread.sleep(LIST_OPEN_MS)
-                repeat(abs(steps)) { send(if (steps > 0) DOWN else UP); Thread.sleep(STEP_MS) }
-                send(OK)
-            } finally { busy = null }
-        }
+        EmulatorController.keyScript(keys) { busy = null }
     }
 
     /** Human-readable route, shown under the button so the macro isn't magic. */
