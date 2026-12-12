@@ -54,18 +54,27 @@ struct RiuByte {
 // key (banked synthetic keys, RAM addresses) lives in a std::map. Presence is tracked exactly like map membership, and iteration is ascending,
 // so snapshots serialize byte-identically to the former std::map.
 class RiuByteMap {
-  static constexpr uint32_t kBase = 0x1f000000u, kSize = 0x400000u, kPageBits = 12, kPageSize = 1u << kPageBits;
+  // Dense paged storage for the two hot key ranges (the RIU byte aperture and the TSP indirect-register payload keys 0x83000000+, which
+  // the TS processor's PID filter table lives in); every other key stays in an ordered map. Purely a lookup structure: the set of keys,
+  // their values and the ascending iteration order (snapshot byte stream) are the same as with a plain std::map.
+  static constexpr uint32_t kPageBits = 12, kPageSize = 1u << kPageBits;
   struct Page { std::array<RiuByte, kPageSize> b; std::array<uint8_t, kPageSize> present; Page() : b{}, present{} {} };
-  std::vector<std::unique_ptr<Page>> pages_;
+  struct Window { uint32_t base, size; std::vector<std::unique_ptr<Page>> pages; };
+  static constexpr uint32_t kBase = 0x1f000000u, kSize = 0x400000u, kTspBase = 0x83000000u, kTspSize = 0x8000u;
+  Window w_[2] = {{kBase, kSize, {}}, {kTspBase, kTspSize, {}}};
   std::map<uint32_t, RiuByte> other_;
   size_t flatCount_ = 0;
   static RiuByte& dummy() { static RiuByte d; return d; }
-  static bool inFlat(uint32_t k) { return k - kBase < kSize; }
-  Page* page(uint32_t k) const { return pages_.empty() ? nullptr : pages_[(k - kBase) >> kPageBits].get(); }
+  inline const Window* win(uint32_t k) const { return k - kBase < kSize ? &w_[0] : k - kTspBase < kTspSize ? &w_[1] : nullptr; }
+  inline Window* win(uint32_t k) { return const_cast<Window*>(static_cast<const RiuByteMap*>(this)->win(k)); }
+  static Page* page(const Window& w, uint32_t k) { return w.pages[(k - w.base) >> kPageBits].get(); }
+  void initPages() { for (auto& w : w_) w.pages.resize((w.size + kPageSize - 1) >> kPageBits); }
 public:
-  RiuByteMap() : pages_(kSize >> kPageBits) {}
-  RiuByteMap(const RiuByteMap& o) : pages_(kSize >> kPageBits), other_(o.other_), flatCount_(o.flatCount_) {
-    for (size_t i = 0; i < pages_.size(); ++i) if (o.pages_[i]) pages_[i] = std::make_unique<Page>(*o.pages_[i]);
+  RiuByteMap() { initPages(); }
+  RiuByteMap(const RiuByteMap& o) : other_(o.other_), flatCount_(o.flatCount_) {
+    initPages();
+    for (int n = 0; n < 2; ++n)
+      for (size_t i = 0; i < w_[n].pages.size(); ++i) if (o.w_[n].pages[i]) w_[n].pages[i] = std::make_unique<Page>(*o.w_[n].pages[i]);
   }
   RiuByteMap& operator=(const RiuByteMap& o) { if (this != &o) { RiuByteMap t(o); *this = std::move(t); } return *this; }
   RiuByteMap(RiuByteMap&&) = default;
@@ -81,18 +90,18 @@ public:
   };
   It end() const { return It{0, dummy(), nullptr}; }
   inline const RiuByte* findPtr(uint32_t k) const {
-    if (inFlat(k)) {
-      Page* p = page(k);
-      uint32_t i = (k - kBase) & (kPageSize - 1);
+    if (const Window* w = win(k)) {
+      Page* p = page(*w, k);
+      uint32_t i = (k - w->base) & (kPageSize - 1);
       return (p && p->present[i]) ? &p->b[i] : nullptr;
     }
     auto it = other_.find(k);
     return it == other_.end() ? nullptr : &it->second;
   }
   It find(uint32_t k) const {
-    if (inFlat(k)) {
-      Page* p = page(k);
-      uint32_t i = (k - kBase) & (kPageSize - 1);
+    if (const Window* w = win(k)) {
+      Page* p = page(*w, k);
+      uint32_t i = (k - w->base) & (kPageSize - 1);
       if (!p || !p->present[i]) return end();
       return It{k, p->b[i], &p->b[i]};
     }
@@ -107,26 +116,30 @@ public:
     return it.second;
   }
   RiuByte& operator[](uint32_t k) {
-    if (inFlat(k)) {
-      auto& p = pages_[(k - kBase) >> kPageBits];
+    if (Window* w = win(k)) {
+      auto& p = w->pages[(k - w->base) >> kPageBits];
       if (!p) p = std::make_unique<Page>();
-      uint32_t i = (k - kBase) & (kPageSize - 1);
+      uint32_t i = (k - w->base) & (kPageSize - 1);
       if (!p->present[i]) { p->present[i] = 1; p->b[i] = RiuByte{}; ++flatCount_; }
       return p->b[i];
     }
     return other_[k];
   }
   size_t size() const { return flatCount_ + other_.size(); }
-  void clear() { for (auto& p : pages_) p.reset(); other_.clear(); flatCount_ = 0; }
-  // Visit every entry in ascending key order.
+  void clear() { for (auto& w : w_) for (auto& p : w.pages) p.reset(); other_.clear(); flatCount_ = 0; }
+  // Visit every entry in ascending key order (windows are disjoint and w_[0] lies below w_[1]).
   template <class F> void forEach(F f) const {
-    auto mid = const_cast<std::map<uint32_t, RiuByte>&>(other_).lower_bound(kBase);
-    for (auto it = const_cast<std::map<uint32_t, RiuByte>&>(other_).begin(); it != mid; ++it) f(it->first, it->second);
-    for (size_t pi = 0; pi < pages_.size(); ++pi) {
-      if (!pages_[pi]) continue;
-      for (uint32_t i = 0; i < kPageSize; ++i) if (pages_[pi]->present[i]) f(kBase + uint32_t(pi << kPageBits) + i, pages_[pi]->b[i]);
+    auto& o = const_cast<std::map<uint32_t, RiuByte>&>(other_);
+    auto it = o.begin();
+    for (const auto& w : w_) {
+      for (auto mid = o.lower_bound(w.base); it != mid; ++it) f(it->first, it->second);
+      for (size_t pi = 0; pi < w.pages.size(); ++pi) {
+        if (!w.pages[pi]) continue;
+        for (uint32_t i = 0; i < kPageSize; ++i) if (w.pages[pi]->present[i]) f(w.base + uint32_t(pi << kPageBits) + i, w.pages[pi]->b[i]);
+      }
+      it = o.lower_bound(w.base + w.size);
     }
-    for (auto it = const_cast<std::map<uint32_t, RiuByte>&>(other_).lower_bound(kBase + kSize); it != other_.end(); ++it) f(it->first, it->second);
+    for (; it != o.end(); ++it) f(it->first, it->second);
   }
 };
 // Machine-side observer state an OpenRISC event can touch (log-filter counters and their memory).
