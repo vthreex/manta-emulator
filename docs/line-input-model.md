@@ -46,3 +46,11 @@ Y/C separation effects are modelled. Sound is not part of this model (see the an
 - S-Video (raw `0xF3`): picture; `line-signal=off`: NO SIGNAL comes back.
 - SCART (boot source, no switch) with a user BMP: user picture; `line-signal=scart=off`: NO SIGNAL.
 - ATV and DTV with AV1 plugged: unaffected (ATV NO SIGNAL without a station, DTV plays its stream).
+
+## HDMI cable left plugged (fixed)
+`Riu::externalInputTiming()` used to return the HDMI timing whenever an HDMI cable was plugged, whatever the firmware had selected, so the presenter
+drew the HDMI picture with the line/ATV/DTV scaler window (a zoomed, offset piece of the picture) and the line picture never showed. The Android
+app starts with the HDMI 1 card open, so plugging HDMI first and then AV broke both AV inputs. Now HDMI answers only while SC bank 1 reg 0x02
+bits 2:0 = 7 (the same rule `inputTimingByte` already used); an unknown selection keeps the old answer.
+Checked (host run, `android/tools/host_run.cpp`, live save state): HDMI plugged + AV1 plugged, raw 0xF7 then 0x4E: AV1 picture; back to HDMI:
+HDMI picture; HDMI + AV1 + AV2 plugged, AV1 key, SOURCE, DOWN, OK: firmware selects av2, AV2 picture; AV1 with a user BMP: that picture.

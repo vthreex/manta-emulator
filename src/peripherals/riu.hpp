@@ -747,6 +747,9 @@ public:
   const InputTiming* externalInputTiming() const {
     auto sel = scByte(1, 0x08);
     if ((sel.known & 7) == 7 && (sel.value & 7) == 0) if (auto* a = analogTimingSelected()) return a;
+    // HDMI only while the firmware's input mux is on the digital path (bits 2:0 = 7, same rule as inputTimingByte): a cable left in the HDMI
+    // connector must not cover the picture of AV/S-Video/SCART/ATV/DTV (bits = 4) or YPbPr/VGA (bits = 0). Unknown selection keeps the old answer.
+    if ((sel.known & 7) == 7 && (sel.value & 7) != 7) return nullptr;
     return hdmiTiming().on ? &hdmiTiming() : nullptr;   // the cable on the HDMI connector the firmware selects (HDMI2 section)
   }
   bool inputTimingActive() const { return hdmiCablePlugged() || ypbprTiming.on || vgaTiming.on || (dtvTiming.on && dtvLockedMux() >= 0); }
