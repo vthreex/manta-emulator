@@ -26,7 +26,7 @@ struct NativeAccess {
   Riu& riu() { return m.riu_; }
   Copro& copro() { return m.copro_; }
   uint32_t irqLines() const { return m.irqLinesApplied_; }
-  bool remoteWork() const { return !m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || m.sourceSound_; }
+  bool remoteWork() const { return !m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_; }
   uint32_t cpi() const { return m.virtualTime_.cpi(); }
   void restore() { m.restoreSnapshot(m.options_.loadState); }
   bool resumed() const { return m.resumed_; }

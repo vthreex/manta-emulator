@@ -24,7 +24,7 @@ static std::filesystem::path utf8Path(const std::string &s) {
 // snapshot can be resumed with a different summary path, budget or remote script, but never under different hardware assumptions.
 static std::string stateFingerprint(const std::vector<std::string> &args, std::string &canonicalOut) {
   static const std::set<std::string> valued = {"--summary", "--coverage", "--pm51-history", "--save-state", "--load-state", "--profile", "--exploratory-atv-signal", "--exploratory-atv-stations", "--exploratory-dtv-muxes", "--gop-history-interval-log2", "--save-state-at",
-    "--save-state-max-defer", "--exploratory-ir-period-receiver", "--pc-log", "--max-instructions", "--ir-script", "--ir-keymap", "--sar-keymap", "--gop-frame-history", "--gop-timeline-from", "--diagnostic-riu-write-log", "--diagnostic-riu-peek", "--pc-sample", "--diagnostic-usb-save-image", "--preview-capture",
+    "--save-state-max-defer", "--exploratory-ir-period-receiver", "--pc-log", "--max-instructions", "--ir-script", "--ir-keymap", "--sar-keymap", "--panel-key-hold", "--gop-frame-history", "--gop-timeline-from", "--diagnostic-riu-write-log", "--diagnostic-riu-peek", "--pc-sample", "--diagnostic-usb-save-image", "--preview-capture",
     "--preview-close-after-ms", "--exploratory-video-plane", "--preview-capture-offscreen", "--export-gop-frame", "--dump-guest-range", "--watch-guest-access", "--dump-prefix", "--watch-pc-regs",
     "--offscreen-inspector", "--tsp-firmware-dump", "--record-trace", "--replay-trace", "--firmware", "--nvram", "--gop-frame-history-at", "--exploratory-cpi-after-load", "--exploratory-osk-test-at", "--frontend-shm", "--exploratory-gop-surface", "--preview-interval-log2", "--preview-max-fps", "--stuck-poll-limit",
     "--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations",   // scheduling / aerial content: not part of the machine state identity   // scheduling ratio only; re-applied after a snapshot restore
@@ -458,6 +458,7 @@ static int appMain(const std::vector<std::string> &args) {
           if (!fn.empty() && !spec.empty()) o.sarKeyMap[fn] = spec;
         }
       }
+      else if (a == "--panel-key-hold") o.panelKeyHold = std::max<uint64_t>(1, std::stoull(value(i)));
       else if (a == "--ir-script"){
         auto items=manta::parseIrScript(value(i));
         o.irScript.insert(o.irScript.end(),items.begin(),items.end());
@@ -660,6 +661,7 @@ static int appMain(const std::vector<std::string> &args) {
                "--offscreen-inspector HEXADDR:WIDTHxHEIGHT:PITCH (+ --preview-capture-offscreen FILE.bmp): DIAGNOSTIC read-only second view of a guest surface that is not a GOP window; press O in the window to toggle; never panel output\n"
                "--gop-frame-history-at HEX,HEX: also sample the GOP history whenever one of these original PCs executes (with --gop-frame-history)\n"
                "--ir-keymap FILE: function/raw-byte table (FUNCTION RAW [evidence]); only mapped functions can be delivered as emulated PM IR frames\n"
+               "--panel-key-hold N: dispatches a side-panel button (PANEL_CH+ PANEL_CH- PANEL_SOURCE PANEL_VOL- PANEL_VOL+ PANEL_MENU) stays held (default 8000000: one key step from the stock save state, 12 M+ starts the firmware's auto-repeat; EXPLORATORY, needs --exploratory-sar-fullscale)\n"
                "--ir-script DISPATCH:FUNCTION,...: deterministic scripted remote presses (FUNCTION or raw=0xNN), delivered to the emulated PM IR FIFO at/after that dispatch\n"
                "--exploratory-pm-ir-rpt-latch: HYPOTHESIS: IR RPT (3DAD bit0) latches the repeat flag of the entry just popped; requires --candidate-pm-ir-fifo\n"
                "--gop-frame-history DIR: DIAGNOSTIC: write a BMP of the GOP preview into DIR (plus index.json) each time its content changes (max 128); directory must exist\n"
