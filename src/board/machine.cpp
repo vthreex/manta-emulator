@@ -2926,8 +2926,8 @@ void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
     dtvAudio_->advance(virtualTime_.cycles(dispatches_));   // release the PCM that is due on the virtual clock
     if (dtvAudio_->frames() != dtvAudioFormatFrames_ && (dtvAudioFormatFrames_ = dtvAudio_->frames(), dtvAudio_->describe() != dtvAudioFormat_)) {   // describe() builds a string: only when new frames were decoded
       dtvAudioFormat_ = dtvAudio_->describe();
-      std::fprintf(stderr, "EXPLORATORY DTV audio: PID %04x routed to the audio decoder by the firmware, decoded by minimp3: %s (firmware volume/mute not applied)\n",
-                   unsigned(dtvAudioPid_), dtvAudioFormat_.c_str());
+      std::fprintf(stderr, "EXPLORATORY DTV audio: PID %04x routed to the audio decoder by the firmware, decoded by minimp3: %s (firmware volume/mute %s)\n",
+                   unsigned(dtvAudioPid_), dtvAudioFormat_.c_str(), options_.exploratoryOutputGain ? "applied by the EXPLORATORY output gain stage" : "not applied");
     }
   }
   if (!video) return;
@@ -3686,13 +3686,13 @@ std::string Msd309Machine::summary() const {
         return ",\n  \"dtv_audio\": {\"exploratory\": true, \"pid\": " + std::to_string(dtvAudioPid_) + ", \"format\": \"" + a.describe() + "\", \"frames\": " + std::to_string(a.frames()) +
         ", \"errors\": " + std::to_string(a.errors()) + ", \"dropped_packets\": " + std::to_string(a.droppedPackets()) + ", \"queued_packets\": " + std::to_string(a.queued()) +
         ", \"samples_out\": " + std::to_string(a.samplesOut()) + ", \"gaps\": " + std::to_string(a.gaps()) + ", \"host_overruns\": " + std::to_string(a.hostOverruns()) +
-        ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": false}"; }()
+        ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": " + std::string(options_.exploratoryOutputGain ? "true" : "false") + "}"; }()
     << [&]{ if (!sourceSound_) return std::string(); const auto& a = *sourceSound_;
         return ",\n  \"source_sound\": {\"exploratory\": true, \"plugged\": \"" + a.describe() + "\", \"audible_source\": \"" + audibleSource() +
         "\", \"selected_source\": \"" + soundSource() + "\", \"registers\": \"" + [&]{ char t[160]; const auto sc = riu_.scByte(1, 0x08); std::snprintf(t, sizeof t, "1F225B18=%02x/%02x 1F2258D0=%02x/%02x SC1.02=%02x/%02x 1F204A00=%02x/%02x 1F204A04=%04x/%04x 1F204A08=%04x/%04x",
           riu_.storedValue(0x1f225b18, 1), riu_.knownBits(0x1f225b18, 1), riu_.storedValue(0x1f2258d0, 1), riu_.knownBits(0x1f2258d0, 1), unsigned(sc.value), unsigned(sc.known),
           riu_.storedValue(0x1f204a00, 1), riu_.knownBits(0x1f204a00, 1), riu_.storedValue(0x1f204a04, 2), riu_.knownBits(0x1f204a04, 2), riu_.storedValue(0x1f204a08, 2), riu_.knownBits(0x1f204a08, 2)); return std::string(t); }() + "\"" + ", \"playing\": \"" + a.playing() + "\", \"starts\": " + std::to_string(a.starts()) + ", \"samples_out\": " + std::to_string(a.samplesOut()) +
-        ", \"host_overruns\": " + std::to_string(a.hostOverruns()) + ", \"firmware_mute_applied\": true, \"firmware_volume_applied\": false}"; }()
+        ", \"host_overruns\": " + std::to_string(a.hostOverruns()) + ", \"firmware_mute_applied\": true, \"firmware_volume_applied\": " + std::string(options_.exploratoryOutputGain ? "true" : "false") + "}"; }()
     << [&]{ std::string o; if (const char* e = std::getenv("MANTA_RAM_DUMP")) {   // diagnostic: "ADDR+LEN,..." guest RAM bytes in the summary
         std::string spec = e; size_t at = 0; o = ",\n  \"ram_dump\": {";
         while (at < spec.size()) { size_t c = spec.find(',', at); if (c == std::string::npos) c = spec.size(); auto item = spec.substr(at, c - at); at = c + 1;
