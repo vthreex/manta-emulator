@@ -56,6 +56,8 @@ public:
     return {};
   }
   size_t initializedWords()const{return words_.size();}
+  std::optional<uint16_t> writeAddress()const{return writeAddress_;}
+  const std::map<uint16_t,std::array<uint8_t,3>>& words()const{return words_;}   // guest-uploaded words (byte 0 = low, 2 = high)
   std::vector<uint8_t> stateBytes()const{
     std::vector<uint8_t> b;for(const auto& [a,v]:words_){b.push_back(uint8_t(a));b.push_back(uint8_t(a>>8));b.insert(b.end(),v.begin(),v.end());}
     return b;

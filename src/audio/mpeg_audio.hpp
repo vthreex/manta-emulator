@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <vector>
+#include "audio/output_gain.hpp"
 
 namespace manta {
 class MpegAudio {
@@ -35,6 +36,9 @@ public:
   size_t buffered() const;                        // stereo frames waiting for the host
   // Every produced block (stereo int16 at kOutRate) is also passed to the tap, on the emulation thread (WAV dump).
   std::function<void(const int16_t* stereo, size_t frames)> tap;
+  // EXPLORATORY output gain stage (src/audio/output_gain.hpp): when set, returns the linear gain the output hardware applies now
+  // (from the firmware's own speaker volume/mute registers); applied before the tap and the host ring.
+  std::function<float()> outputGain;
   bool hostOutput = true;                         // false: nothing is kept for read() (headless runs with only a WAV tap)
   // Desktop host with its own playback thread: while the host is more than ~0.3 s behind, the producing (emulation) thread waits for it,
   // so a guest that runs faster than real time is held to the sound card's pace instead of overrunning the buffer. Wall-clock only.
@@ -71,6 +75,7 @@ private:
   float prevL_ = 0.f, prevR_ = 0.f;
   bool havePrev_ = false;
   std::vector<int16_t> outBlock_;
+  OutputGain gainStage_;
   // host ring (stereo frames, interleaved)
   mutable std::mutex mu_;
   std::condition_variable drained_;

@@ -1292,6 +1292,7 @@ void htotalBranchJoinTests(){
 }
 #include "spi_nor_program_tests.inc"
 #include "usb_host_tests.inc"
+#include "audio_dsp_tests.inc"
 #include "source_sound_tests.inc"
 #include "pal_cvbs_tests.inc"
 #include "tsp_input_clock_tests.inc"
@@ -2972,6 +2973,7 @@ int main() {
     gePitchWrapTests();
     autoPhaseTests();
     hypothesisKindTests();
+    audioDspTests();
     {
       manta::AvdMcuBus bus;std::map<uint32_t,manta::VdByte> bytes;
       bus.sharedWrite=[&](uint32_t a,manta::VdByte v){bytes[a]=v;};

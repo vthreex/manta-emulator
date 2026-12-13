@@ -1,3 +1,4 @@
+#include <fstream>
 #include <set>
 #include "video/hdmi_modes.hpp"
 #include "video/vbi_slot.hpp"
@@ -94,6 +95,15 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   if (o.exploratorySourceSound) {   // EXPLORATORY source sound: host PCM for the source the firmware selects and unmutes (docs/source-sound-model.md)
     sourceSound_ = std::make_unique<SourceSound>();
     sourceSound_->hostOutput = false;   // a host backend turns this on when it starts reading
+  }
+  if (o.exploratoryAudioDsp) {   // EXPLORATORY SE audio DSP on the interpreted core (docs/audio-dsp-core.md)
+    if (!o.candidateAudioIdma) throw std::runtime_error("--exploratory-audio-dsp needs --candidate-audio-idma");
+    riu_.exploratoryAudioDsp = true;
+  }
+  if (o.exploratoryOutputGain) {   // EXPLORATORY output gain stage: the firmware's speaker volume/mute applied after the decoder (docs/audio-dsp-core.md)
+    if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--exploratory-output-gain needs --exploratory-dtv-audio or --exploratory-source-sound");
+    if (dtvAudio_) dtvAudio_->outputGain = [this] { return outputGainNow(); };
+    if (sourceSound_) sourceSound_->outputGain = [this] { return outputGainNow(); };
   }
   if (!o.audioWav.empty()) {
     if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio or --exploratory-source-sound");
@@ -3155,6 +3165,18 @@ std::string Msd309Machine::hdmiAudibleSource() const {
   if (riu_.hdmiAudioRouted(2)) return "hdmi2";
   return {};
 }
+// EXPLORATORY output gain stage (src/audio/output_gain.hpp): the firmware's own last writes to its speaker path (804FEDDC path 5).
+// Nothing written yet = unity (no claim). Called once per produced audio block.
+float Msd309Machine::outputGainNow() const {
+  const bool known = riu_.knownBits(0x1f225b18, 1) == 0xff;
+  const uint8_t vol1 = uint8_t(riu_.storedValue(0x1f225b18, 1));
+  const uint8_t vol2 = (riu_.knownBits(0x1f225b50, 1) & 0x70) == 0x70 ? uint8_t(riu_.storedValue(0x1f225b50, 1)) : 0;
+  const float g = OutputGain::linear(vol1, vol2, known);
+  const int v1 = known ? vol1 : -1, v2 = (vol2 >> 4) & 7;
+  if ((v1 != lastGainVol1_ || v2 != lastGainVol2_) && gainChanges_.size() < 64) gainChanges_.push_back({dispatches_, v1, v2, g});
+  lastGainVol1_ = v1; lastGainVol2_ = v2;
+  return g;
+}
 void Msd309Machine::serviceSourceSound() {
   if (!sourceSound_ || sourceSound_->empty()) return;
   const std::string was = sourceSound_->playing();
@@ -4090,8 +4112,22 @@ std::string Msd309Machine::summary() const {
     for(unsigned i=0;i<2;++i){const auto& p=riu_.audioIdma(i);if(i)s<<',';
       s<<"{\"word_uploads\":"<<p.wordWrites<<",\"word_reads\":"<<p.wordReads<<",\"initialized_words\":"<<p.initializedWords()
         <<",\"addressed_memory_sha256\":\""<<sha256(p.stateBytes())<<"\"}";}
+    if(!options_.audioIdmaDump.empty())for(unsigned i=0;i<2;++i){auto b=riu_.audioIdma(i).stateBytes();std::ofstream f(options_.audioIdmaDump+"-port-"+std::to_string(i)+".bin",std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),std::streamsize(b.size()));}
     s<<']';
+    if(options_.exploratoryAudioDsp){
+      const auto& st=riu_.audioDspStats;const MstarDsp* d=riu_.audioDsp();
+      s<<",\n  \"exploratory_audio_dsp\": {\"hardware_verified\": false, \"boots\": "<<st.boots<<", \"restarts\": "<<st.restarts
+        <<", \"last_start\": \""<<st.lastBoot<<"\", \"ext_base\": \""<<hex(st.extBase)<<"\", \"ext_unreadable_chunks\": "<<st.extUnreadableChunks
+        <<", \"advances\": "<<st.advances<<", \"instructions\": "<<st.instructions<<", \"skipped_instructions\": "<<st.skipped
+        <<", \"mailbox_reads\": "<<st.mailboxReads<<", \"mailbox_unknown_reads\": "<<st.mailboxUnknownReads<<", \"mailbox_writes\": "<<st.mailboxWrites
+        <<", \"dma_starts_completed_without_data\": "<<st.dmaStarts<<", \"io_unknown_reads\": "<<st.ioUnknownReads;
+      if(d)s<<", \"pc\": \""<<hex(d->pc())<<"\", \"stopped\": "<<(d->stopped?"true":"false")<<", \"stop_reason\": \""<<d->stopReason<<"\", \"stop_pc\": \""<<hex(d->stopPc)
+        <<"\", \"prefix_imm\": "<<d->counters.prefixImm<<", \"prefix_page\": "<<d->counters.prefixPage<<", \"stack_ext_bits\": "<<d->counters.stackExtBits;
+      s<<'}';
+    }
   }
+  if(options_.exploratoryOutputGain)s<<",\n  \"exploratory_output_gain\": {\"hardware_verified\": false, \"law\": \"1 dB per 1F225B18 step, 0x0C = 0 dB, 1F225B50[6:4] eighths, bit7 or 0x7F mute\", \"gain_now\": "<<outputGainNow()<<", \"changes\": ["
+    <<[&]{std::ostringstream o;for(size_t k=0;k<gainChanges_.size();++k){const auto& c=gainChanges_[k];o<<(k?",":"")<<"{\"dispatch\":"<<c.dispatch<<",\"vol1\":"<<c.vol1<<",\"vol2\":"<<c.vol2<<",\"gain\":"<<c.gain<<"}";}return o.str();}()<<"]}";
   if(options_.exploratoryVdMcuStartup)s<<",\n  \"exploratory_vd_mcu_startup\": true,\n  \"vd_mcu_instructions\": "<<riu_.vdMcuCpu().instructions()
     <<",\n  \"vd_mcu_upstream_ticks\": "<<riu_.vdMcuCpu().cycles()<<",\n  \"vd_mcu_pc\": \""<<hex(riu_.vdMcuCpu().pc())<<"\",\n  \"vd_mcu_stack\": "<<unsigned(riu_.vdMcuCpu().stack());
   if(options_.deferVdSfr8eWrite)s<<",\n  \"deferred_vd_sfr8e_write_enabled\": true";
