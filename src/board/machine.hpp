@@ -10,6 +10,7 @@
 #include "snapshot/archive.hpp"
 #include "video/gop_preview.hpp"
 #include "input/remote_queue.hpp"
+#include "input/front_panel.hpp"
 #include <memory>
 #include "cpu/engine.hpp"
 #include "peripherals/riu.hpp"
@@ -204,6 +205,7 @@ struct Options {
   unsigned tspDmaShift = 6;                // --exploratory-tsp-dma-shift N
   struct GopSurface { uint32_t address = 0, width = 0, height = 0, pitch = 0; bool on = false; uint32_t addrReg = 0; } gopSurface;   // addrReg != 0: address = ((reg+4 << 16) | reg) << 4 from the RIU (follows the firmware's framebuffer flips)   // --exploratory-gop-surface ADDR:WxH:PITCH
   std::map<std::string, std::string> sarKeyMap;   // host function -> "CHANNEL.BIN[.HOLD]" (configs/input/sar-keymap.tsv); EXPLORATORY local-keypad injection
+  uint64_t panelKeyHold = 8000000;               // --panel-key-hold: dispatches a side-panel button stays pressed (PANEL_* functions)
   uint64_t pm51Budget = 0;                 // --pm51-instruction-budget N (0 = the built-in diagnostic default of 1,000,000)
   bool exploratoryPm51Storage = false;     // --exploratory-pm51-register-storage
   int exploratorySpiStatus = -1;           // --exploratory-spi-status V: assumed value of the NOR status bits the model cannot know (-1 = unknown)

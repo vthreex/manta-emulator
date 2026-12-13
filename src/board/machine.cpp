@@ -3064,6 +3064,27 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
   {
     std::string f = function;
     if (auto it = options_.sarKeyMap.find(function); it != options_.sarKeyMap.end()) f = "sar=" + it->second;
+    else if (function.rfind("PANEL_", 0) == 0) {
+      // EXPLORATORY Manta LCD4214 side-panel button (src/input/front_panel.hpp, docs/front-panel-keys.md): the stock firmware's own keypad
+      // table gives the channel and threshold level; the button holds that SAR channel inside the level, then lets go.
+      const FrontPanelKey* key = options_.unverifiedFirmware ? nullptr : mantaFrontPanelKey(function);
+      if (!key) {
+        irLog_.push_back({dispatches_, function, -1, false, options_.unverifiedFirmware
+          ? "side-panel keys are read from the stock Manta keypad table; for another image map PANEL_* names with --sar-keymap"
+          : "no such side-panel key (PANEL_CH+ PANEL_CH- PANEL_SOURCE PANEL_VOL- PANEL_VOL+ PANEL_MENU)"});
+        return;
+      }
+      if (!options_.exploratorySarFullscale) {
+        irLog_.push_back({dispatches_, function, -1, false, "side-panel keys need --exploratory-sar-fullscale (without it the keypad ADC is not converted)"});
+        return;
+      }
+      riu_.setSarInput(key->channel, panelBinMillivolts(key->bin));
+      sarReleases_.push_back({dispatches_ + options_.panelKeyHold, key->channel});
+      irLog_.push_back({dispatches_, function, int(key->code), true, "side-panel button " + std::string(key->label) + ": SAR channel " + std::to_string(key->channel) +
+                        " held in the firmware's level " + std::to_string(key->bin) + " (EXPLORATORY ladder voltage; key code from the original keypad table)"});
+      event("front_panel_key", 0x1f002834 + (key->channel ? 1 : 0), 1, key->code, "host side-panel button " + std::string(key->label) + " held on the original SAR keypad channel");
+      return;
+    }
     if (f.rfind("sar=", 0) == 0) {
       unsigned ch = 0, bin = 0; unsigned long hold = 8000000;
       if (std::sscanf(f.c_str() + 4, "%u.%u.%lu", &ch, &bin, &hold) < 2 || ch > 7 || bin > 3) {

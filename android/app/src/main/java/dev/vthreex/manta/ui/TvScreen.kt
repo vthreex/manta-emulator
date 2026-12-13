@@ -152,6 +152,7 @@ fun TvScreen(state: EmuState, settings: AppSettings, keyMap: KeyMap, onBack: () 
                 Surface(Modifier.width(340.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f), shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { IconButton(onClick = { showRemote = false }) { Icon(Icons.Outlined.Close, "Hide remote") } }
+                        SidePanel(settings.haptics, { EmulatorController.key(it) }, Modifier.padding(bottom = 12.dp))
                         Remote(scope)
                         KeyHint(Modifier.padding(top = 12.dp))
                     }
@@ -179,6 +180,7 @@ fun TvScreen(state: EmuState, settings: AppSettings, keyMap: KeyMap, onBack: () 
                     Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    SidePanel(settings.haptics, { EmulatorController.key(it) }, Modifier.padding(bottom = 12.dp))
                     Remote(scope)
                     KeyHint(Modifier.padding(vertical = 12.dp))
                 }

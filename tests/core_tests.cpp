@@ -5,6 +5,7 @@
 #include "cpu/mcu_value_mask.hpp"
 #include "board/zui_flow.hpp"
 #include "peripherals/riu.hpp"
+#include "input/front_panel.hpp"
 #include "peripherals/copro.hpp"
 #include "peripherals/dvbt_registers.hpp"
 #include "storage/flash.hpp"
@@ -3089,6 +3090,18 @@ int main() {
     require(manta::SarAdc::channel(0x1f002838)==2 && manta::SarAdc::channel(0x1f002839)==3 &&
       manta::SarAdc::channel(0x1f002841)==7 && !manta::SarAdc::channel(0x1f002836),
       "all eight original SAR jump-table byte addresses map independently, including SCART ID channels2/3");
+    {  // Manta side-panel buttons: each held voltage converts into exactly the firmware's own threshold level (804F1574 / 80625460)
+      for (const auto& k : manta::kMantaFrontPanel) {
+        manta::SarAdc pad; pad.input(k.channel, manta::panelBinMillivolts(k.bin)); pad.configure(0x20,0xff,2,0xff,0,0xff,0); pad.advance(100);
+        const unsigned code = *pad.result(k.channel);
+        unsigned level = 3; for (unsigned l = 0; l < 3; ++l) if (code < manta::kMantaPanelThresholds[k.channel][l]) { level = l; break; }
+        require(level == k.bin && code < 0xe0, "side-panel button lands in its firmware threshold level");
+        require(manta::mantaFrontPanelKey(k.function) == &k, "side-panel function name resolves to its own entry");
+      }
+      manta::SarAdc idle; idle.input(0, 3300); idle.configure(0x20,0xff,2,0xff,0,0xff,0); idle.advance(100);
+      require(*idle.result(0) >= 0xe0, "released side panel reads above E0 (the firmware's no-key level)");
+      require(!manta::mantaFrontPanelKey("PANEL_POWER") && !manta::mantaFrontPanelKey("VOL+"), "no invented side-panel POWER key, no IR-name hijack");
+    }
     manta::Riu id;id.event=[](auto&&,auto,auto,auto,auto&&){};id.configureExploratoryScartIdGrounded();
     require(id.knownBits(0x1f002838,1)==0 && id.knownBits(0x1f002839,1)==0,"grounded SCART fixture alone does not create an ADC conversion");
     id.write(0x1f002800,1,0x20,0,0,10);id.write(0x1f002801,1,2,0,0,10);id.write(0x1f002804,1,0,0,0,10);
