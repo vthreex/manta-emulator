@@ -181,3 +181,32 @@ fun KeyHint(modifier: Modifier = Modifier) {
     }
     Box(Modifier.height(0.dp))
 }
+
+/**
+ * The buttons on the side of the TV (Manta LCD4214 local keypad). They are not remote keys: the emulator holds the TV's keypad ADC channel in the
+ * level the stock firmware's own keypad table gives for each one (src/input/front_panel.hpp; the ladder voltage is EXPLORATORY), so a press takes
+ * a moment, like a finger on the button.
+ */
+private val SIDE_PANEL = listOf("PANEL_MENU" to "MENU", "PANEL_SOURCE" to "SRC", "PANEL_CH+" to "CH+", "PANEL_CH-" to "CH−", "PANEL_VOL+" to "VOL+", "PANEL_VOL-" to "VOL−")
+
+@Composable
+fun SidePanel(haptics: Boolean, onKey: (String) -> Unit, modifier: Modifier = Modifier) {
+    val view = LocalView.current
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("TV side buttons", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.padding(top = 6.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SIDE_PANEL.forEach { (fn, label) ->
+                    Box(
+                        Modifier.size(width = 46.dp, height = 34.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .combinedClickableCompat(label) { if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); onKey(fn) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableCompat(label: String, onClick: () -> Unit): Modifier = this.combinedClickable(onClickLabel = label, onClick = onClick)

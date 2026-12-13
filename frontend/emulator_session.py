@@ -642,6 +642,19 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
     return program, args
 
 
+# The TV's own side-panel buttons (Manta LCD4214 local keypad). The machine reads the channel and threshold level of each one from the stock
+# firmware's keypad table and holds that SAR ADC channel like a pressed button (src/input/front_panel.hpp, docs/front-panel-keys.md; the
+# ladder voltage is EXPLORATORY). Top to bottom as drawn on the side strip: (function, label, tooltip).
+PANEL_KEYS = [
+    ('PANEL_MENU', 'MENU', 'Side button MENU'),
+    ('PANEL_SOURCE', 'SRC', 'Side button SOURCE (input list)'),
+    ('PANEL_CH+', 'CH+', 'Side button CH+'),
+    ('PANEL_CH-', 'CH\u2212', 'Side button CH\u2212'),
+    ('PANEL_VOL+', 'VOL+', 'Side button VOL+'),
+    ('PANEL_VOL-', 'VOL\u2212', 'Side button VOL\u2212'),
+]
+
+
 # Board presets: what "switch board" changes. The firmware image, how the machine starts, the engine and every hypothesis flag follow from the image
 # (build_command adds the labelled bring-up profile for any non-stock image); the remote's mapped keys follow from the board's key source.
 BOARDS = {
@@ -651,6 +664,7 @@ BOARDS = {
         'preset': {'firmware': '', 'start_mode': 'snapshot', 'snapshot': '', 'engine': 'native', 'cpi': 16, 'miu1_mb': 128, 'miu0_mb': 128, 'pm51_divider': 32,
                    'or1k_divider': 128, 'budget_billions': 8.0, 'bringup_profile': 'manta', 'fast_jit': False},
         'remote_hint': 'IR remote (original firmware key path). Dotted outline = no verified IR code yet.',
+        'side_panel': True,
     },
     'blaupunkt': {
         'label': 'Blaupunkt TP.MSD309.BP85 (OKbin, exploratory)',
@@ -718,7 +732,7 @@ def board_preset(board):
 def load_keymap_functions(board='manta'):
     km = BOARDS.get(board, BOARDS['manta'])['keymap']
     if km == 'sunplus':
-        return {'MENU', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'OK', 'EXIT', 'SOURCE', 'VOL_UP', 'VOL_DOWN', 'CH_UP', 'CH_DOWN', 'POWER', 'MUTE', 'INFO', 'EPG', 'SMART_P', 'SMART_S', 'SLEEP', 'TTX'} | {'DIGIT_%d' % i for i in range(10)}
+        return {'MENU', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'OK', 'EXIT', 'SOURCE', 'VOL+', 'VOL-', 'CH+', 'CH-', 'POWER', 'MUTE', 'INFO', 'EPG', 'SMART_P', 'SMART_S', 'SLEEP', 'TTX'} | {'DIGIT_%d' % i for i in range(10)}
     fns = set()
     for name in ([km, 'okbin-ir-keymap.tsv'] if board == 'blaupunkt' else [km]):
         p = PKG / 'configs' / 'input' / name

@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import m3  # noqa: E402
 from m3 import Card, FormRow, Switch, button, label  # noqa: E402
 from emulator_session import (  # noqa: E402
-    BOARDS, PKG, REPO, Session, Settings, best_emulator, binary_capabilities, board_image, board_preset,
+    BOARDS, PANEL_KEYS, PKG, REPO, Session, Settings, best_emulator, binary_capabilities, board_image, board_preset,
     build_command, code_matches_original, default_firmware, default_snapshot, emulator_candidates, flag_key,
     group_args, load_keymap_functions, original_sha, sha256_file, sunplus_extract_boot_logo,
 )
@@ -390,6 +390,8 @@ class MainWindow(QMainWindow):
         body = QHBoxLayout()
         body.setSpacing(16)
         body.addWidget(self.display, 1)
+        self.side_panel = self._build_side_panel()
+        body.addWidget(self.side_panel)
         self.remote_sheet = self._build_remote_sheet()
         body.addWidget(self.remote_sheet)
         v.addLayout(body, 1)
@@ -426,6 +428,28 @@ class MainWindow(QMainWindow):
         v.addWidget(st_w)
         self._tv_chrome = (bar_w, st_w)
         return page
+
+    def _build_side_panel(self):
+        """The buttons on the side of the TV (local keypad). They go through the TV's own keypad ADC, not the IR receiver."""
+        strip = QFrame()
+        strip.setObjectName('sheet')
+        strip.setFixedWidth(76)
+        strip.setToolTip('Buttons on the side of the TV: read by the firmware through its keypad ADC (EXPLORATORY ladder voltage). '
+                         'A press is held for a moment, like a finger on the button, so expect a short delay.')
+        lay = QVBoxLayout(strip)
+        lay.setContentsMargins(8, 14, 8, 14)
+        lay.setSpacing(8)
+        cap = label('Side', 'supporting')
+        cap.setAlignment(Qt.AlignHCenter)
+        lay.addWidget(cap)
+        lay.addStretch(1)
+        for fn, text, tip in PANEL_KEYS:
+            b = button(text, 'chip', tip=tip)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.clicked.connect(lambda _=False, f=fn: self.session.send_key(f))
+            lay.addWidget(b)
+        lay.addStretch(1)
+        return strip
 
     def _build_remote_sheet(self):
         sheet = QFrame()
@@ -1804,6 +1828,7 @@ class MainWindow(QMainWindow):
         self.grp_mstar_disp.setVisible(not is_sunplus)
         self.grp_sunplus.setVisible(is_sunplus)
         self.mstar_pages_widget.setVisible(not is_sunplus)
+        self.side_panel.setVisible(self._side_panel_on())
         if hasattr(self, 'nav_inputs'):
             self.nav_inputs.setVisible(not is_sunplus)
             if is_sunplus and self.stack.currentIndex() == self.PAGES.index('inputs'):
@@ -1978,12 +2003,16 @@ class MainWindow(QMainWindow):
             self.settings = Settings.load(p)
             self.apply_settings_to_ui()
 
+    def _side_panel_on(self):
+        return bool(BOARDS.get(self.settings.board, {}).get('side_panel'))
+
     def toggle_fullscreen(self):
         """Full screen shows only the picture (Esc or F11 to leave in mouse mode; F11 always)."""
         full = not self.isFullScreen()
         self.go('tv') if full else None
         self.rail.setVisible(not full)
         self.remote_sheet.setVisible(not full and self.btn_remote_sheet.isChecked())
+        self.side_panel.setVisible(not full and self._side_panel_on())
         for w in self._tv_chrome:
             w.setVisible(not full)
         self.tv_page_layout.setContentsMargins(*((0, 0, 0, 0) if full else (24, 12, 24, 16)))
