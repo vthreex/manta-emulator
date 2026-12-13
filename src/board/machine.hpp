@@ -114,7 +114,10 @@ struct Options {
   bool exploratoryPllTuner = false;
   bool exploratoryDtvDemod = false;
   bool exploratoryDtvAudio = false;    // EXPLORATORY: decode the MPEG audio PID the firmware routes to its audio decoder (src/audio/mpeg_audio.hpp); output only
+  bool exploratoryAudioDsp = false;   // EXPLORATORY: run the firmware's own SE audio DSP program on the interpreted core (src/audio/mstar_dsp.hpp); needs --candidate-audio-idma
+  bool exploratoryOutputGain = false;  // EXPLORATORY: apply the firmware's speaker volume/mute (1F225B18/1F225B50) to the audio output models (src/audio/output_gain.hpp)
   bool exploratorySourceSound = false; // EXPLORATORY: play a host sound for the source the firmware selects and unmutes (src/audio/source_sound.hpp); output only
+  std::string audioIdmaDump;           // diagnostic: write each audio IDMA port's uploaded words (addr16 + 3 bytes LE) to PREFIX-port-N.bin
   std::string audioWav;                // output: write the EXPLORATORY DTV / source sound (48 kHz stereo) to this WAV file
   std::string exploratoryDtvMuxes;     // EXPLORATORY: MHZ[|services],... (docs/dtv-demod-model.md)    // EXPLORATORY: DVB-T demodulator mailbox responder (docs/dtv-demod-model.md)
   std::string exploratoryAtvStations;   // EXPLORATORY: MHZ[=PICTURE.bmp][@LEVEL],... (docs/atv-tuner-model.md)    // EXPLORATORY: PLL tuner slave at 0xC0 on the tuner I2C bus (docs/atv-tuner-model.md)
@@ -282,7 +285,11 @@ class Msd309Machine {
   std::string audibleSource() const;          // the source the firmware has routed to its unmuted speaker ("" = none); docs/source-sound-model.md
   std::string soundSource() const;            // the source routed to the audio input mux, muted or not ("" = not identified)
   std::string hdmiAudibleSource() const;      // HDMI part of soundSource() (audio input mux = HDMI); "" until an HDMI audio model is added
-  void serviceSourceSound();                  // every 16 K instructions while the model is on
+  void serviceSourceSound();
+  float outputGainNow() const;                // EXPLORATORY output gain stage target from the firmware's speaker registers
+  struct GainChange { uint64_t dispatch; int vol1, vol2; float gain; };
+  mutable std::vector<GainChange> gainChanges_;   // first 64 changes of the output gain stage's inputs (run summary)
+  mutable int lastGainVol1_ = -2, lastGainVol2_ = -2;                  // every 16 K instructions while the model is on
   bool mvdPlaying_ = false; uint64_t mvdNextFrame_ = 0; uint16_t mvdStatus_ = 0; uint64_t mvdFrames_ = 0;             // EXPLORATORY DVB-T demodulator mailbox (docs/dtv-demod-model.md)
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)
   uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0, vbiSlot_ = 0;   // EXPLORATORY: video of the generated input signal

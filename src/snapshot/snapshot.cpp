@@ -605,6 +605,9 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if (t == "--exploratory-atv-stations" || t == "--exploratory-dtv-muxes") { ++i; continue; }   // generated input-signal timing: read at run time, no snapshot state
     if (t == "--diagnostic-riu-write-log" || t == "--diagnostic-riu-peek" || t == "--gop-history-interval-log2") { ++i; continue; }
     if (t == "--exploratory-mvop-plane") continue;
+    // EXPLORATORY SE audio DSP: its core state is not serialized; it restarts from the program the guest uploaded (IDMA port 0, in the
+    // snapshot), reported as a restart in the run summary.
+    if (t == "--exploratory-audio-dsp") { riu_.exploratoryAudioDsp = true; continue; }
     if (t == "--diagnostic-usb-save-image") { ++i; continue; }
     if (t == "--diagnostic-dram-dump") { i += 3; continue; }
     if (t == "--exploratory-usb-pendrive") { ++i; continue; }   // read at run time (device model is created after the restore)   // read from the options at run time

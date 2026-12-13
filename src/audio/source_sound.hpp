@@ -18,6 +18,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include "audio/output_gain.hpp"
 
 namespace manta {
 class SourceSound {
@@ -38,6 +39,7 @@ public:
   size_t read(int16_t* stereo, size_t frames);
   size_t buffered() const;
   std::function<void(const int16_t* stereo, size_t frames)> tap;   // every produced block, on the emulation thread (WAV dump)
+  std::function<float()> outputGain;   // EXPLORATORY output gain stage (src/audio/output_gain.hpp), see MpegAudio::outputGain
   bool hostOutput = true;   // false: nothing is kept for read()
   bool paceToHost = false;  // desktop host thread: the producer waits while the host is more than ~0.3 s behind (wall clock only)
   // statistics for the run summary
@@ -57,5 +59,7 @@ private:
   std::condition_variable drained_;
   std::deque<int16_t> ring_;
   uint64_t samplesOut_ = 0, starts_ = 0, overruns_ = 0;
+  OutputGain gainStage_;
+  std::vector<int16_t> gained_;
 };
 }  // namespace manta

@@ -115,6 +115,7 @@ void MpegAudio::emit(const int16_t* pcm, size_t samples, unsigned ch, unsigned r
   const size_t frames = outBlock_.size() / 2;
   if (!frames) return;
   samplesOut_ += frames; produced_ += frames;
+  if (outputGain) gainStage_.apply(outBlock_.data(), frames, outputGain(), kOutRate);
   if (tap) tap(outBlock_.data(), frames);
   if (!hostOutput) return;
   std::unique_lock<std::mutex> l(mu_);

@@ -148,6 +148,11 @@ void SourceSound::advance(uint64_t cycles, const std::string& source) {
 
 void SourceSound::emit(const int16_t* stereo, size_t frames) {
   samplesOut_ += frames;
+  if (outputGain) {
+    gained_.assign(stereo, stereo + frames * 2);
+    gainStage_.apply(gained_.data(), frames, outputGain(), kOutRate);
+    stereo = gained_.data();
+  }
   if (tap) tap(stereo, frames);
   if (!hostOutput) return;
   std::unique_lock<std::mutex> l(mu_);

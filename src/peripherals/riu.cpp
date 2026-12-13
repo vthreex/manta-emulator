@@ -219,6 +219,76 @@ bool Riu::vdWrite(uint16_t address,VdByte v){
   }
   return false;
 }
+// EXPLORATORY audio SE DSP (docs/audio-dsp-core.md). Every rule below is a labelled hypothesis unless noted:
+//  * start: the firmware's loader writes PM word 0 (the reset vector) last (established from 804FF690's upload order); the core starts there.
+//  * PM 0..3FFF: the words the guest uploaded through IDMA port 0 (established). PM >= 4000: the external window, guest DRAM at
+//    extBase + 3*word (established for the uploaded code by comparing the DRAM copy with the flash blob); extBase is read from the
+//    firmware's own table at 806FE8B0 (the hardware register holding it is not identified).
+//  * mailbox DM 7000+n <-> RIU 1F225A40+4n (low byte) / +1 (high byte); the DSP sees the 16-bit register MSB-aligned:
+//    (high << 16) | (low << 8). Supported by: E3 ack (00E300 -> 2D5A = E3), F3 handshake (MIPS 2D38 = F3 -> DSP compares 00F300; the DEC DSP
+//    compares its high byte at 2E3D), heartbeat 701A += 0x100.
+//  * DMA channel ctl (DM 6076/607A/607E/6082 bit 5): completes at once, no data moved (the external address encoding is unresolved).
+//  * IO space: writes latch, reads return the latch or 0 (counted as unknown).
+void Riu::bootAudioDsp(uint64_t tick,bool restart){
+  seDspBootPending_=false;
+  const auto& words=audioIdma_[0].words();
+  if(!words.count(0))return;
+  auto d=std::make_unique<MstarDsp>();
+  d->reset();
+  for(const auto& [a,w]:words)if(a<0x4000)d->pm[a]=w[0]|uint32_t(w[1])<<8|uint32_t(w[2])<<16;
+  uint32_t ext=0;
+  if(dramRead)try{auto b=dramRead(0x006fe8b0,4);ext=b[0]|b[1]<<8|b[2]<<16|uint32_t(b[3])<<24;}catch(const std::exception&){ext=0;}
+  audioDspStats.extBase=ext;
+  if(ext && dramRead){
+    constexpr uint32_t chunk=0x3000;   // 0x1000 words
+    for(uint32_t w=0x4000;w<MstarDsp::kPmWords;w+=chunk/3){
+      std::vector<uint8_t> b;
+      try{b=dramRead(ext+w*3,chunk);}catch(const std::exception&){++audioDspStats.extUnreadableChunks;continue;}
+      for(uint32_t k=0;k<chunk/3 && w+k<MstarDsp::kPmWords;++k)d->pm[w+k]=b[k*3]|uint32_t(b[k*3+1])<<8|uint32_t(b[k*3+2])<<16;
+    }
+  }
+  seDspIo_.clear();
+  d->ioRead=[this](unsigned a)->uint32_t{auto it=seDspIo_.find(a);if(it!=seDspIo_.end())return it->second;++audioDspStats.ioUnknownReads;return 0;};
+  d->ioWrite=[this](unsigned a,uint32_t v){seDspIo_[a]=v;};
+  d->dmReadHook=[this](unsigned a,uint32_t& v){
+    if(a<0x7000 || a>=0x7070)return false;
+    const uint32_t lo=0x1f225a40+4*(a-0x7000);
+    const auto l=bytes_.find(storageKey(lo)),h=bytes_.find(storageKey(lo+1));
+    const bool known=l!=bytes_.end() && h!=bytes_.end() && l->second.known==0xff && h->second.known==0xff;
+    if(!known)++audioDspStats.mailboxUnknownReads;
+    v=((h!=bytes_.end()?h->second.value&h->second.known:0u)<<16)|((l!=bytes_.end()?l->second.value&l->second.known:0u)<<8);
+    ++audioDspStats.mailboxReads;return true;
+  };
+  d->dmWriteHook=[this](unsigned a,uint32_t v){
+    if(a>=0x7000 && a<0x7070){
+      const uint32_t lo=0x1f225a40+4*(a-0x7000);
+      bytes_[storageKey(lo)]={uint8_t(v>>8),255};bytes_[storageKey(lo+1)]={uint8_t(v>>16),255};
+      ++audioDspStats.mailboxWrites;
+      return true;
+    }
+    if(a>=0x6076 && a<0x6086 && ((a-0x6076)&3)==0 && (v&0x20)){
+      seDsp_->dm[a]=v&~0x20u;++audioDspStats.dmaStarts;return true;   // HYPOTHESIS: immediate completion, no data moved
+    }
+    return false;
+  };
+  seDsp_=std::move(d);seDspTick_=tick;
+  ++(restart?audioDspStats.restarts:audioDspStats.boots);
+  audioDspStats.lastBoot=restart?"restart from the uploaded program after a state load (DSP state is not saved)":"PM word 0 committed by the firmware's loader";
+  event("exploratory_audio_dsp_start",0x1f225a00,1,uint32_t(words.size()),"EXPLORATORY: SE DSP core started at PM 0; "+audioDspStats.lastBoot);
+}
+void Riu::advanceAudioDsp(uint64_t tick){
+  ++audioDspStats.advances;
+  if(!seDspRestartChecked_){seDspRestartChecked_=true;if(!seDspBootPending_ && audioIdma_[0].words().count(0)){bootAudioDsp(tick,true);return;}}
+  if(seDspBootPending_){bootAudioDsp(tick,false);return;}
+  if(!seDsp_ || seDsp_->stopped){seDspTick_=tick;return;}
+  if(tick<=seDspTick_)return;
+  uint64_t due=(tick-seDspTick_)/audioDspDivider;
+  seDspTick_+=due*audioDspDivider;
+  constexpr uint64_t kMaxBurst=1u<<20;
+  if(due>kMaxBurst){audioDspStats.skipped+=due-kMaxBurst;due=kMaxBurst;}
+  audioDspStats.instructions+=seDsp_->run(due);
+  if(seDsp_->stopped)event("exploratory_audio_dsp_stop",0x1f225a00,1,seDsp_->stopPc,"EXPLORATORY SE DSP stopped: "+seDsp_->stopReason);
+}
 void Riu::advanceVd(uint64_t tick){
   if(!exploratoryVdSharedRun || !vdMcuCpu_.running())return;
   // A host hold must stop instruction dispatch. Release restarts the actual
@@ -1034,6 +1104,7 @@ RiuByte Riu::gopActiveByte(unsigned bank,unsigned offset)const{
   return it==gopActive_.end()?RiuByte{}:it->second;
 }
 uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t tick) {
+  if(exploratoryAudioDsp)advanceAudioDsp(tick);
   { uint8_t irb=0; if(n==1&&irPeriodRead(a,irb))return irb; }
   if(dvbtPollTimer.divider)dvbtTimerClock=tick;
   if (tick >= writeLogFrom && (readLog.size() < 6000 || readLog.count(a))) { auto& s = readLog[a]; if (!s.count) s.firstPc = pc; ++s.count; s.width = n; }
@@ -1433,6 +1504,7 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   return v;
 }
 void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, uint64_t tick) {
+  if(exploratoryAudioDsp)advanceAudioDsp(tick);
   if(dvbtPollTimer.divider)dvbtTimerClock=tick;
   if(miu1DoneCycles && a==0x1f203104u && (n==2 || n==4)){
     bool start=(v&0x10u)!=0;
@@ -1621,7 +1693,9 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         "original low/high address latch write; cursor installed only when both bytes known; encoded memory-selection bit retained");
     }else if((offset==4 || offset==5) && n==1){
       if(knownBits(a,n)!=255)throw std::runtime_error("audio IDMA payload contains unknown bits");
-      if(port.data(offset-4,uint8_t(v)))event("audio_idma_word_upload",a,3,v,"original four byte-port phases committed one 24-bit word; no DSP execution or readiness");
+      const auto committed=port.writeAddress();
+      if(port.data(offset-4,uint8_t(v)) && exploratoryAudioDsp && base==0x1f225a00 && committed && *committed==0)seDspBootPending_=true;
+      if(port.writeAddress()!=committed)event("audio_idma_word_upload",a,3,v,"original four byte-port phases committed one 24-bit word; no DSP execution or readiness");
     }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)))){
       event("audio_idma_read_request",a,n,v,"original request copied addressed uploaded word to readback lanes; unwritten data remains unknown");
     }

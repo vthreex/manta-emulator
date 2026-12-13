@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include "snapshot/archive.hpp"
+#include "audio/mstar_dsp.hpp"
 #include "peripherals/pm_ir_fifo.hpp"
 #include "peripherals/vif_zero_input.hpp"
 #include "peripherals/avd_mcu_bus.hpp"
@@ -162,6 +163,12 @@ class Riu {
   uint64_t avdTick_=0;
   void advanceAvd(uint64_t tick);
   AudioIdma audioIdma_[2];
+  std::unique_ptr<MstarDsp> seDsp_;
+  uint64_t seDspTick_=0;
+  bool seDspBootPending_=false,seDspRestartChecked_=false;
+  std::map<unsigned,uint32_t> seDspIo_;
+  void advanceAudioDsp(uint64_t tick);
+  void bootAudioDsp(uint64_t tick,bool restart);
   bool avdMcuSuspended_=false;
   std::string avdMcuBoundaryReason_;
   RiuByte vdFiqMask_;
@@ -354,6 +361,16 @@ public:
   bool candidateAvdMcuProgram=false;
   bool candidateAudioIdma=false;
   const AudioIdma& audioIdma(unsigned i)const{return audioIdma_[i];}
+  // EXPLORATORY audio SE DSP (src/audio/mstar_dsp.hpp, docs/audio-dsp-core.md): runs the firmware's own uploaded sound-effects DSP
+  // program (IDMA port 0 + its external window in guest DRAM) on the interpreted core. Needs candidateAudioIdma.
+  bool exploratoryAudioDsp=false;
+  uint64_t audioDspDivider=16;                 // 312 MHz CPU-timebase cycles per DSP instruction (DSP clock not measured)
+  struct AudioDspStats{
+    uint64_t boots=0,restarts=0,advances=0,instructions=0,skipped=0,mailboxReads=0,mailboxWrites=0,mailboxUnknownReads=0,
+             dmaStarts=0,ioUnknownReads=0,extUnreadableChunks=0;
+    uint32_t extBase=0;std::string lastBoot;
+  } audioDspStats;
+  const MstarDsp* audioDsp()const{return seDsp_.get();}
   bool exploratoryAvdMcuStartup=false,exploratoryAvdSuspendedBoundary=false;
   bool exploratoryAvdSharedRun=false,diagnosticAvdDeferredStartup=false;
   bool diagnosticAvdSymbolicCodeTables=false;
