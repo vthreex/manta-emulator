@@ -526,6 +526,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
   }
   { auto& s = find(sections, "flash"); Ar a(s.bytes.data(), s.bytes.size()); ioClass(a, flash_); }
   { auto& s = find(sections, "riu"); Ar a(s.bytes.data(), s.bytes.size()); ioClass(a, riu_); }
+  vbiClockStarted_ = false;   // EXPLORATORY VBI feed: restart its field clock; its slot position is the restored 0x6E79/7C register
   for(auto& s:sections)if(s.name=="tsp-packets"){
     if(!riu_.candidateTspPackets)throw SnapshotError("snapshot has TSP packet input but --candidate-tsp-packets is absent");
     Ar a(s.bytes.data(),s.bytes.size());riu_.tspTransport.serialize(a);if(a.remaining())throw SnapshotError("TSP packet state has trailing data");

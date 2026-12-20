@@ -1643,16 +1643,20 @@ void vbiSlotTests() {
   std::array<uint8_t,42> packet{};
   for (unsigned i=0;i<42;++i) packet[i]=uint8_t(i);
   auto* slot=memory.data()+1;
-  require(manta::writeVbiSlot(slot,packet.data(),6,false),"VBI default layout accepted");
-  require(slot[5]==0x27 && slot[6]==0 && slot[47]==41,"VBI full packet and marker");
+  manta::writeVbiSlot(slot,packet.data());
+  require(slot[4]==0 && slot[5]==0x27 && slot[6]==0 && slot[47]==41,"VBI full packet at slot[6] and marker at slot[5] (80455070/805C10E0)");
   require(memory.front()==0xa5 && memory.back()==0xa5,"VBI adjacent slots preserved");
-  const auto before=memory;
-  for (unsigned off : {7u,48u,49u,~0u}) {
-    require(!manta::writeVbiSlot(slot,packet.data(),off,false),"VBI invalid offset rejected");
-    require(memory==before,"VBI refusal leaves slot unchanged");
-  }
-  require(manta::writeVbiSlot(slot,packet.data(),6,true),"VBI reverse diagnostic accepted");
-  require(slot[7]==0x80 && slot[5]==0x27,"VBI reverse leaves marker intact");
+  require(manta::vbiNextSlot(0,40)==0 && manta::vbiNextSlot(12,40)==12 && manta::vbiNextSlot(40,40)==0 && manta::vbiNextSlot(45,40)==5,
+    "VBI producer resumes from the write-index register inside the current ring");
+  require(manta::vbiWriteIndex(12,40)==12 && manta::vbiWriteIndex(0,40)==40,"VBI write index reports the last written slot 1-based");
+  // Decode the generated initial page the way original 805C1B80 does (relative magazine 0): page 100, subcode 0000.
+  {const auto& p=manta::teletextInitialPage100;
+   auto ham=[](uint8_t c){static const uint8_t codes[16]={0x15,0x02,0x49,0x5e,0x64,0x73,0x38,0x2f,0xd0,0xc7,0x8c,0x9b,0xa1,0xb6,0xfd,0xea};
+     for(unsigned i=0;i<16;++i)if(codes[i]==c)return int(i);return -1;};
+   int u=ham(p[1]),t=ham(p[2]),s1=ham(p[3]),s2=ham(p[4]),s3=ham(p[5]),s4=ham(p[6]);
+   require(ham(p[0])==0 && u>=0 && t>=0 && s1>=0 && s2>=0 && s3>=0 && s4>=0,"8/30 format 1 designation and initial page are Hamming 8/4 coded");
+   const int magazine=((s2>>3)&1)|((s4&0xc)>>1),page=(t<<4)|u,subcode=((((s4&3)<<4|s3)<<4|(s2&7))<<4)|s1;
+   require(magazine==1 && page==0 && subcode==0,"8/30 initial page decodes to 100/0000 with the original 805C1B80 bit positions");}
 }
 void geStretchRequestTests(){
   using Req=manta::GeStretchRequest;

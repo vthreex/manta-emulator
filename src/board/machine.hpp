@@ -293,7 +293,7 @@ class Msd309Machine {
   mutable int lastGainVol1_ = -2, lastGainVol2_ = -2;                  // every 16 K instructions while the model is on
   bool mvdPlaying_ = false; uint64_t mvdNextFrame_ = 0; uint16_t mvdStatus_ = 0; uint64_t mvdFrames_ = 0;             // EXPLORATORY DVB-T demodulator mailbox (docs/dtv-demod-model.md)
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)
-  uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0, vbiSlot_ = 0;   // EXPLORATORY: video of the generated input signal
+  uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0; bool vbiClockStarted_ = false;   // EXPLORATORY: video of the generated input signal
   void insertUsbImage(const std::string& path);
   void updateIrqLines();
   uint32_t irqLinesApplied_=0;

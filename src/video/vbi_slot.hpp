@@ -13,18 +13,28 @@ inline constexpr uint8_t teletextReverseByte(uint8_t b) {
 inline constexpr std::array<uint8_t,2> teletextNetworkId(uint16_t id) {
   return {teletextReverseByte(uint8_t(id>>8)),teletextReverseByte(uint8_t(id))};
 }
-// Experimental slicer slot layout; the original consumer copies slot[4..47].
-// Reject invalid diagnostic offsets before touching RAM (48-offset may underflow).
-inline bool writeVbiSlot(uint8_t* slot, const uint8_t* line, unsigned offset, bool reverse) {
-  if (offset > 6) return false; // all 42 packet bytes must fit
-  std::memset(slot, 0, 48);
-  std::memcpy(slot + offset, line, 42);
-  if (reverse) for (unsigned j = offset; j < offset + 42; ++j) {
-    uint8_t b = slot[j], r = 0;
-    for (unsigned q = 0; q < 8; ++q) if (b & (1u << q)) r |= uint8_t(0x80u >> q);
-    slot[j] = r;
-  }
+// VBI slicer slot layout as consumed by the original driver: 805277B8 returns
+// slot = base + (index-1)*48, 80455070 requires slot[5] == 0x27 and copies the
+// 44 bytes slot[4..47] into the teletext core ring; the core then reads MRAG at
+// ring offsets 2/3 (805C10E0), i.e. the 42-byte packet starts at slot[6].
+// Bytes 0..3 are not copied; byte 4 is copied but the packet decoder 805C31E4
+// never reads it. The model leaves all five zero.
+inline constexpr unsigned vbiSlotBytes = 48, vbiPacketOffset = 6;
+inline void writeVbiSlot(uint8_t* slot, const uint8_t* line) {
+  std::memset(slot, 0, vbiSlotBytes);
   slot[5] = 0x27;
-  return true;
+  std::memcpy(slot + vbiPacketOffset, line, 42);
+}
+// Hardware write index (0x1F206E79 | 0x6E7C<<8). The driver's empty test 805276B0
+// consumes slots 1..W-1 (W==1 after a wrap means 1..slots), resets R=0 on W==0 and
+// 80527C1C sets R=W on reset. Whether real hardware reports the slot in progress
+// or the last finished one is unknown; the model reports the last slot it wrote
+// (1-based), so the newest packet of a batch is consumed with the next batch.
+// The register is the producer's only position state, so it survives snapshots.
+inline constexpr uint32_t vbiNextSlot(uint32_t writeIndex, uint32_t slots) {
+  return slots ? writeIndex % slots : 0;
+}
+inline constexpr uint32_t vbiWriteIndex(uint32_t nextSlot, uint32_t slots) {
+  return nextSlot ? nextSlot : slots;
 }
 }

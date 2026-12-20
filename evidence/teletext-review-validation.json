@@ -1,0 +1,33 @@
+{
+  "result": "PASS",
+  "date": "2026-12-20",
+  "scope": "native Linux recompiled engine (manta_native_linux), original firmware, site/live/state.snap + site/live/config.json profile; exploratory VBI/GE/GOP models",
+  "procedure": "load state at ~1.29B dispatches, --exploratory-atv-stations given on load, IR raw 0x4B at 1.30B, TEXT (raw 0x12) at 1.39B, stop at 1.51B",
+  "checks": [
+    "feed resumes after snapshot load from the restored write-index register (no catch-up burst: 12 packets per batch)",
+    "firmware draws page 100 with the station name in the header, double-height name row and the body text",
+    "different body text gives a different firmware frame"
+  ],
+  "cases": [
+    {
+      "case": "alpha",
+      "station": "864|REVIEW|ALPHA_TEXT",
+      "reason": "instruction budget exhausted",
+      "dispatches": 1509996172,
+      "frame_sha256": "83d76f863f2526b9beadf19ef13249c5d30f618be2e093af42cadf6e5f57fa07",
+      "covered_pixels": 2073600,
+      "vbi_batches": 99
+    },
+    {
+      "case": "beta",
+      "station": "864|REVIEW|BETA_TEXT",
+      "reason": "instruction budget exhausted",
+      "dispatches": 1509996168,
+      "frame_sha256": "cbb26969ef280001d1469e3bfa4a3254df26c14ecf7d5b38d867744e26a45349",
+      "covered_pixels": 2073600,
+      "vbi_batches": 99
+    }
+  ],
+  "preview": "teletext-review-snapshot-resume.png (alpha, top-left 1400x500 at half scale)",
+  "note": "The body underscore is rendered by the firmware through its selected national character set."
+}
