@@ -150,6 +150,7 @@ def binary_capabilities(exe_path):
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
             '--exploratory-source-sound', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain', '--exploratory-pm51-standby',
+            '--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -532,6 +533,10 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
             args.append('--exploratory-output-gain')   # EXPLORATORY: the firmware's own speaker volume/mute applied to the sound (src/audio/output_gain.hpp)
         if '--exploratory-provenance-extensions' in caps and '--exploratory-provenance-extensions' not in args:
             args.append('--exploratory-provenance-extensions')
+        # EXPLORATORY REC (docs/pvr-record.md): the firmware's own PVR writes _MSTPVR/*.ts to the USB stick
+        for f in ('--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr'):
+            if f in caps and f not in args:
+                args.append(f)
         if '--exploratory-source-sound' in caps and '--exploratory-source-sound' not in args:
             args.append('--exploratory-source-sound')   # EXPLORATORY: source-sound=SRC[=FILE|tone] remote function (src/audio/source_sound.hpp); silent until plugged
         use_real_copro = st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps
