@@ -196,7 +196,7 @@ uint64_t run_guest(CPU& c, uint32_t pc, uint64_t limit, RunHooks* hooks) {
       if (__builtin_expect(any_pc_hook, 0)) {
         if (hooks->trace_pc[0]) {
           for (int k = 0; k < 4; ++k) if (cur_pc == hooks->trace_pc[k] && (!hooks->trace_reg[k] || c.r[hooks->trace_reg[k]] == hooks->trace_val[k]))
-            std::fprintf(stderr, "TRACE pc=%08x dispatch=%llu a0=%x a1=%x a2=%x a3=%x s0=%x s1=%x ra=%x sp=%x prev=%x,%x,%x,%x,%x,%x\n", cur_pc, (unsigned long long)(hooks->trace_base + c.icount), c.r[4], c.r[5], c.r[6], c.r[7], c.r[16], c.r[17], c.r[31], c.r[29], c.ring[(c.ring_i - 2) & 63], c.ring[(c.ring_i - 3) & 63], c.ring[(c.ring_i - 4) & 63], c.ring[(c.ring_i - 5) & 63], c.ring[(c.ring_i - 6) & 63], c.ring[(c.ring_i - 7) & 63]);
+            std::fprintf(stderr, "TRACE pc=%08x dispatch=%llu v0=%x a0=%x a1=%x a2=%x a3=%x s0=%x s1=%x ra=%x sp=%x prev=%x,%x,%x,%x,%x,%x\n", cur_pc, (unsigned long long)(hooks->trace_base + c.icount), c.r[2], c.r[4], c.r[5], c.r[6], c.r[7], c.r[16], c.r[17], c.r[31], c.r[29], c.ring[(c.ring_i - 2) & 63], c.ring[(c.ring_i - 3) & 63], c.ring[(c.ring_i - 4) & 63], c.ring[(c.ring_i - 5) & 63], c.ring[(c.ring_i - 6) & 63], c.ring[(c.ring_i - 7) & 63]);
           c.ring[c.ring_i++ & 63] = cur_pc;
         }
         if (hooks->key_pc && cur_pc == hooks->key_pc) { hooks->last_key = c.r[5]; hooks->last_key_icount = c.icount; }   // application key code of the key being handled
