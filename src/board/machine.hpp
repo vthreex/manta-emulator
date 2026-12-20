@@ -206,6 +206,8 @@ struct Options {
   uint32_t exploratoryMstarTimer = 0;      // --exploratory-mstar-timer N: guest cycles per tick of the assumed one-shot delay timer at 1F006040 (0 = off)
   std::vector<std::pair<uint32_t,uint8_t>> selfClearBits;   // --exploratory-self-clearing-bit ADDR:MASK (hex)
   bool exploratoryBdmaMemCopy = false;     // --exploratory-bdma-mem-copy
+  bool exploratoryTspPvr = false;          // --exploratory-tsp-pvr: TSP PVR record engine writes firmware-selected PIDs into its ping-pong buffer (hypothesis)
+  bool exploratoryBdmaKsegAddr = false;    // --exploratory-bdma-kseg-addr: KSEG0/1 addresses in MIU copies decode to their low 29 bits (hypothesis)
   unsigned tspDmaShift = 6;                // --exploratory-tsp-dma-shift N
   struct GopSurface { uint32_t address = 0, width = 0, height = 0, pitch = 0; bool on = false; uint32_t addrReg = 0; } gopSurface;   // addrReg != 0: address = ((reg+4 << 16) | reg) << 4 from the RIU (follows the firmware's framebuffer flips)   // --exploratory-gop-surface ADDR:WxH:PITCH
   std::map<std::string, std::string> sarKeyMap;   // host function -> "CHANNEL.BIN[.HOLD]" (configs/input/sar-keymap.tsv); EXPLORATORY local-keypad injection

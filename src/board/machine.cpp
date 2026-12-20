@@ -407,6 +407,10 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   riu_.setPmBudget(o.pm51Budget);
   riu_.tspDmaShift = o.tspDmaShift;
   riu_.exploratoryBdmaMemCopy = o.exploratoryBdmaMemCopy;
+  if (o.exploratoryBdmaKsegAddr && !o.exploratoryBdmaMemCopy) throw std::runtime_error("--exploratory-bdma-kseg-addr requires --exploratory-bdma-mem-copy");
+  riu_.exploratoryBdmaKsegAddr = o.exploratoryBdmaKsegAddr;
+  if (o.exploratoryTspPvr && !(o.exploratoryDtvDemod && o.candidateTspPackets)) throw std::runtime_error("--exploratory-tsp-pvr needs --exploratory-dtv-demod and --candidate-tsp-packets");
+  riu_.exploratoryTspPvr = o.exploratoryTspPvr;
   if (o.exploratoryInputTiming) {
     const auto& t = *o.exploratoryInputTiming;
     riu_.inputTiming.on = true; riu_.inputTiming.hperiod = t[0]; riu_.inputTiming.vtotal = t[1]; riu_.inputTiming.sync = uint8_t(t[2]);
@@ -2942,6 +2946,7 @@ void Msd309Machine::mvdTick() {
 // EXPLORATORY MVD output model: a transport packet on the TS input whose PID the ORIGINAL firmware has programmed into a TSP PID
 // filter slot routed to the video decoder is decoded (MPEG-2, libmpeg2). The routing value comes from the firmware's own filter words.
 void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
+  riu_.pvrRecord(ts, virtualTime_.cycles(dispatches_));   // EXPLORATORY TSP PVR record engine (no-op unless --exploratory-tsp-pvr)
   if (!dtvVideo_ || ts.size() != 188) return;
   const uint32_t pid = uint32_t(ts[1] & 31) << 8 | ts[2];
   static const bool log = std::getenv("MANTA_TSP_FILTER_LOG") != nullptr;
@@ -3975,6 +3980,13 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryAtvSignalPal)s<<",\n  \"exploratory_atv_signal\": {\"standard\": \"PAL-B/G 625/50 (generated waveform, signal-only measurement)\", \"line_clocks_27mhz\": "<<atvMeasurement_.lineClocks<<", \"hsync_width_clocks\": "<<atvMeasurement_.hsyncWidthClocks<<", \"lines_per_frame\": "<<atvMeasurement_.linesPerFrame<<", \"burst_pp_mv\": "<<int(atvMeasurement_.burstPeakToPeakVolts*1000)<<", \"pal_switch\": "<<(atvMeasurement_.palSwitch?"true":"false")<<", \"field_events\": "<<riu_.atvFieldEvents()<<", \"note\": \"register values are labelled hypotheses; zero fixtures elsewhere\"}";
   if(options_.exploratoryBdmaCrcMiu)s<<",\n  \"exploratory_bdma_crc_miu\": true";
+  if(options_.exploratoryTspPvr){
+    s<<",\n  \"exploratory_tsp_pvr\": {\"hardware_verified\": false, \"unit\": \"4-byte 90 kHz stamp (hypothesis) + 188-byte packet\", \"enables\": "<<riu_.pvrEnables<<", \"flushes\": "<<riu_.pvrFlushes<<", \"packets_recorded\": "<<riu_.pvrPackets<<", \"bytes\": "<<riu_.pvrBytes
+     <<", \"buffer_switches\": "<<riu_.pvrWraps<<", \"refused\": "<<riu_.pvrSkipped<<", \"packets_with_pvr_all_assumed_reset_0\": "<<riu_.pvrAssumedResetBits<<", \"write_address\": \""<<hex(riu_.pvrWrite_)<<"\"";
+    if(!riu_.pvrLastRefusal.empty())s<<", \"last_refusal\": \""<<jsonText(riu_.pvrLastRefusal)<<"\"";
+    s<<"}";
+  }
+  if(options_.exploratoryBdmaKsegAddr)s<<",\n  \"exploratory_bdma_kseg_addr\": true,\n  \"bdma_kseg_copies\": "<<riu_.bdmaKsegCopies;
   if(options_.gopSurface.on){
     auto a=options_.gopSurface.addrReg?riu_.registerPairAddress16(options_.gopSurface.addrReg):options_.gopSurface.address;
     s<<",\n  \"gop_surface_address\": \""<<hex(a)<<"\"";

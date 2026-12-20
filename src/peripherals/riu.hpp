@@ -983,6 +983,16 @@ public:
     return {value,known};
   }
   bool exploratoryBdmaMemCopy=false;              // --exploratory-bdma-mem-copy
+  bool exploratoryBdmaKsegAddr=false;             // --exploratory-bdma-kseg-addr (requires --exploratory-bdma-mem-copy)
+  uint64_t bdmaKsegCopies=0;
+  // EXPLORATORY TSP PVR record engine (--exploratory-tsp-pvr, "str2mi"): see Riu::pvrRecord. Not in snapshots: the write address restarts at the
+  // ping-pong head on the next enable/flush, so a snapshot taken mid-recording resumes with a jump the firmware's own reader sees as a wrap.
+  bool exploratoryTspPvr=false;
+  bool pvrActive_=false,pvrRestart_=false;
+  uint32_t pvrWrite_=0;
+  uint64_t pvrPackets=0,pvrBytes=0,pvrWraps=0,pvrEnables=0,pvrSkipped=0,pvrAssumedResetBits=0,pvrFlushes=0;
+  std::string pvrLastRefusal;
+  void pvrRecord(std::span<const uint8_t> ts, uint64_t cycles);
   unsigned tspDmaShift=6;                         // TSP firmware DMA source = reg[15:0] << shift (6 on the stock Titania4 image; the other-board image logs 0x918A00 for register 0x918A: shift 8)
   bool avdInstructionText=true;                   // true only while an event trace/replay needs the AVD 8051 disassembly in every instruction event (set by the machine)
   bool avdIdleSkip=false;                         // exact fast-forward of the AVD 8051 idle SJMP $ (host speed only)

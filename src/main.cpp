@@ -485,6 +485,8 @@ static int appMain(const std::vector<std::string> &args) {
       }
       else if (a == "--exploratory-tsp-dma-shift") { auto n = std::stoul(value(i)); if (n < 6 || n > 8) throw std::runtime_error("--exploratory-tsp-dma-shift must be 6..8"); o.tspDmaShift = unsigned(n); }
       else if (a == "--exploratory-bdma-mem-copy") o.exploratoryBdmaMemCopy = true;
+      else if (a == "--exploratory-bdma-kseg-addr") o.exploratoryBdmaKsegAddr = true;
+      else if (a == "--exploratory-tsp-pvr") o.exploratoryTspPvr = true;
       else if (a == "--exploratory-gop-surface") {
         auto spec = value(i); unsigned w = 0, h = 0, p = 0; char* end = nullptr;
         bool reg = !spec.empty() && spec[0] == 'r';
@@ -533,6 +535,8 @@ static int appMain(const std::vector<std::string> &args) {
                "--exploratory-copro: EXPLORATORY run the original multimedia coprocessor image (OpenRISC) after the guest releases it; unknown registers stop it\n"
                "--exploratory-copro-mips-irq N: EXPLORATORY raise MIPS FIQ hardware interrupt N (32..63 or 96..127) when the coprocessor replies; needs the IRQ-capable engine\n"
                "--exploratory-ge-yuv-stretch: EXPLORATORY nearest stretch for packed YUV422 (format 0xE); needs --exploratory-ge-uniform-stretch\n"
+               "--exploratory-tsp-pvr: EXPLORATORY TSP PVR record engine: while the firmware enables PVR, input packets of PIDs it marked for recording (or all, PVR_ALL) are written to its ping-pong record buffer and the write pointer advances; buffer interrupts not raised; needs --exploratory-dtv-demod --candidate-tsp-packets\n"
+               "--exploratory-bdma-kseg-addr: EXPLORATORY HYPOTHESIS: BDMA MIU0 copies (mode 0x3030) whose source and destination are KSEG0/KSEG1 CPU addresses decode to the low 29 bits (the firmware's REC path programs 0xa3xxxxxx); requires --exploratory-bdma-mem-copy\n"
                "--exploratory-bdma-crc-miu: EXPLORATORY BDMA CRC32 over a DRAM source (mode 0x330 inferred from the original field layout, not verified)\n"
                "--exploratory-atv-signal pal: EXPLORATORY PAL (625/50) analog input for the AVD MCU: field events, line counter and HTotal derived from the PAL timing model; other AFEC bytes read as labelled zero fixtures; needs the AVD shared run, no absent-input flags\n"
                "--exploratory-atv-picture: EXPLORATORY preview only: show the generated PAL colour bars, decoded by a host-side decoder model, as the video plane (needs --exploratory-atv-signal pal)\n"
