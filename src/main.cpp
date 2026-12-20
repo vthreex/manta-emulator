@@ -40,7 +40,8 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
     "--audio-wav", "--diagnostic-audio-idma-dump"};
   static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test",
-    "--exploratory-dtv-audio", "--exploratory-source-sound", "--exploratory-output-gain", "--no-audio-out"};   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
+    "--exploratory-dtv-audio", "--exploratory-source-sound", "--exploratory-output-gain", "--no-audio-out",   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
+    "--exploratory-pm51-standby"};   // inert until the firmware's own standby handoff (no state of its own before that), so it may join a checkpoint
   std::string canonical;
   for (size_t i = 1; i < args.size(); ++i) {
     if(args[i]=="--exploratory-gop-indexed-preview" || args[i]=="--diagnostic-copro-boundary-stop")continue; // presentation/debugger only
@@ -323,6 +324,7 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryVifRevision=int(n);
       }
       else if(a=="--exploratory-ci-detect-high")o.exploratoryCiDetectHigh=true;
+      else if(a=="--exploratory-pm51-standby")o.exploratoryPm51Standby=true;
       else if(a=="--exploratory-pq-sram-idle")o.exploratoryPqSramIdle=true;
       else if(a=="--exploratory-pq-disabled-ports")o.exploratoryPqDisabledPorts=true;
       else if (a == "--exploratory-scmi-format-byte"){
@@ -649,6 +651,7 @@ static int appMain(const std::vector<std::string> &args) {
                 "--osd-probes: original ZUI state, graphics context, font renderer and window-creation entry traces\n"
                 "--zui-flow-probes: hash-verified, read-only ZUI state/queue observations; no input or CPU control changes\n"
                 "--exploratory-ci-detect-high: external CI detect bit2 high fixture; board polarity unverified, no module or acknowledgment\n"
+                "--exploratory-pm51-standby: EXPLORATORY standby: answer the firmware's PM51 standby handshake (1F001C48 = 2), black the panel, and treat POWER in standby as a whole-chip reset (wake); the PM51 standby program itself is not emulated\n"
                "--exploratory-analog-disconnected: external no-analog-input fixture supplies NORMAL Euro/Australia detection status only; positive patterns/timing unsupported\n"
                "--exploratory-avd-no-hsync: separate disconnected AFEC bit14 hypothesis; no READY value, other status/force modes/latency unresolved\n"
                "--exploratory-vif-chip-revision-byte N: separate unverified immutable revision byte at3D9D, not fetch3C05 or a ready status\n"

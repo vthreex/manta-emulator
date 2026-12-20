@@ -187,6 +187,7 @@ struct Options {
   uint64_t vdDivider=4; // explicit, uncalibrated diagnostic virtual-cycle ratio
   bool exploratoryVdSuspendedBoundary=false;
   bool exploratoryCiDetectHigh=false;
+  bool exploratoryPm51Standby=false;   // EXPLORATORY standby handoff + POWER wake as a whole-chip reset (riu.hpp exploratoryPm51Standby)
   uint64_t orBudget=10000000;
   uint64_t orDivider=1;
   uint32_t breakpoint = 0, pauseMmio = 0;

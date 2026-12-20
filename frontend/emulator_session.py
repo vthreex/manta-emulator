@@ -149,7 +149,7 @@ def binary_capabilities(exe_path):
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
-            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain',
+            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain', '--exploratory-pm51-standby',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -515,6 +515,9 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         args.append('--exploratory-ge-pitch-wrap')
     if '--exploratory-bdma-crc-miu' in caps and '--exploratory-bdma-crc-miu' not in args:
         args.append('--exploratory-bdma-crc-miu')
+    # EXPLORATORY standby: POWER puts the set into the firmware's own standby (panel off); POWER again wakes it (the app restarts the TV)
+    if '--exploratory-pm51-standby' in caps and '--exploratory-pm51-standby' not in args:
+        args.append('--exploratory-pm51-standby')
     if '--exploratory-bdma-mem-copy' in caps and '--exploratory-bdma-mem-copy' not in args:
         args.append('--exploratory-bdma-mem-copy')
     if '--exploratory-pll-tuner' in caps and '--exploratory-pll-tuner' not in args:
@@ -752,6 +755,7 @@ def load_keymap_functions(board='manta'):
 class Session(QObject):
     log = Signal(str)
     state = Signal(str)            # idle | starting | running | stopped
+    power_on = Signal()            # the firmware asked for a whole-chip reset (PM51 wake after standby, or after a USB update): start again
     frame = Signal(QImage)
     info = Signal(str, str, int)   # label, description, flags
     speed = Signal(float)          # guest dispatches per second (millions)
@@ -788,6 +792,7 @@ class Session(QObject):
         self.proc.errorOccurred.connect(lambda e: self.log.emit('process error: %s' % e))
         self.seq = 0
         self.frames = 0
+        self.reset_requested = False
         self.state.emit('starting')
         self.proc.start(program, args)
         self.timer.start()
@@ -827,6 +832,8 @@ class Session(QObject):
                 self.state.emit('running')
             if len(line) > 400:
                 line = line[:400] + ' ...'
+            if 'whole-chip reset' in line:
+                self.reset_requested = True
             if line.strip():
                 self.log.emit(line)
 
@@ -843,6 +850,10 @@ class Session(QObject):
             self.shm = None
         self.log.emit('emulator exited with code %s' % code)
         self.state.emit('stopped')
+        if getattr(self, 'reset_requested', False):
+            self.reset_requested = False
+            self.log.emit('the TV restarted itself (whole-chip reset): powering it back on')
+            self.power_on.emit()
 
     def _poll(self):
         m = self.shm

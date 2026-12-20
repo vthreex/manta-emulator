@@ -172,6 +172,7 @@
   "--exploratory-gop-indexed-preview",
   "--exploratory-dtv-demod",
   "--exploratory-dtv-audio",
+  "--exploratory-pm51-standby",
   "--exploratory-output-gain",
   "--exploratory-provenance-extensions",
   "--exploratory-dtv-stations",

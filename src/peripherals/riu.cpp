@@ -850,6 +850,7 @@ uint32_t Riu::knownBits(uint32_t a, unsigned n) const {
   if(candidateSemaphore && HardwareSemaphore::aperture(a) && !(a&3) && n==2)
     return semaphore_.owner(a,n).has_value()?0xffff:0;
   if(candidatePmIrFifo_ && n==1 && a==0x1f007b51)return pmIrFifo_.key().has_value()?255:0;
+  if(pm51Standby && a==0x1f001c48 && n==2)return 0xffff;   // EXPLORATORY standby handshake (see exploratoryPm51Standby)
   if(candidateAudioIdma && (a>=0x1f225a00 && a<0x1f225d00)){
     const auto base=a>=0x1f225c00?0x1f225c00u:0x1f225a00u;
     const auto& port=audioIdma_[base==0x1f225c00];
@@ -953,6 +954,7 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   if(candidateGe && ge_.initialized() && a==0x1f20501c && n==2)
     return (0xa5a5u&~GeQueue::statusKnown)|ge_.status();
   if(candidateGe && a==0x1f2050c8 && n==2)return ge_.completedTag().value_or(0xa5a5);
+  if(pm51Standby && a==0x1f001c48 && n==2)return 2;   // EXPLORATORY standby handshake: "PM51 run ok" (see exploratoryPm51Standby)
   uint32_t v = 0;
   for (unsigned i = 0; i < n; ++i) {
     if(a+i==0x1f003c05 && exploratoryFetchRevisionByte_>=0){v|=uint32_t(exploratoryFetchRevisionByte_)<<(8*i);continue;}
@@ -1571,6 +1573,13 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
   if(a<=0x1f001cb8 && uint64_t(a)+n>0x1f001cb8 && ((v>>(8*(0x1f001cb8-a)))&0xff)==0x79 && get(0x1f001d40,2)==0x5168 && get(0x1f001d44,2)==0x5168){
     event("whole_chip_reset_request",0x1f001cb8,1,0x79,"original reset sequence (password 5168, 1CA4 |= C0, 1CB8 = 79); the SoC reset is not modelled");
     stopReason="the firmware requested a whole-chip reset (reboot)";
+  }
+  if(exploratoryPm51Standby && !pm51Standby && a<=0x1f001ca5 && uint64_t(a)+n>0x1f001ca5){
+    pm51KickSeq_=((pm51KickSeq_<<8)|((v>>(8*(0x1f001ca5-a)))&0xff))&0xffffff;
+    if(pm51KickSeq_==0x010010){   // the original standby handoff: 1, 0, 0x10 to 1F001CA5 (then the firmware polls 1F001C48 for 2)
+      pm51Standby=true;
+      event("exploratory_pm51_standby",0x1f001c48,2,2,"HYPOTHESIS, not a measurement: the PM51 standby program is not emulated; its handshake word 1F001C48 answers 2 and the main SoC counts as powered off");
+    }
   }
   if(candidatePmIrFifo_ && a<=0x1f007b59 && uint64_t(a)+n>0x1f007b59)
     throw std::runtime_error("PM IR FIFO status is hardware-owned, not writable storage");

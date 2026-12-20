@@ -212,6 +212,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     if(!o.symbolicInit || !o.deferDiagnosticReads)throw std::runtime_error("Fetch revision hypothesis requires guarded exploration");
     riu_.configureExploratoryFetchRevisionByte(unsigned(o.exploratoryFetchRevisionByte));
   }
+  riu_.exploratoryPm51Standby=o.exploratoryPm51Standby;
   if(o.exploratoryCiDetectHigh){
     if(!o.symbolicInit || !o.deferDiagnosticReads)throw std::runtime_error("CI detect fixture requires guarded exploration");
     riu_.configureExploratoryCiDetectHigh();
@@ -3108,6 +3109,20 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
       return;
     }
   }
+  if (riu_.pm51Standby) {
+    // EXPLORATORY: the main SoC is off (PM51 standby handoff answered). Only the PM51 listens; POWER (raw 0x0A) powers the set back on, modelled as
+    // the whole-chip reset it amounts to (front-ends cold-boot the same flash). Other keys do nothing, as on a TV in standby.
+    int r = -1;
+    if (function.rfind("raw=", 0) == 0) r = int(std::stoul(function.substr(4), nullptr, 0) & 255);
+    else if (auto it = options_.irKeyMap.raw.find(function); it != options_.irKeyMap.raw.end()) r = it->second;
+    if (r == 0x0a) {
+      irLog_.push_back({dispatches_, function, r, true, "EXPLORATORY: POWER in standby -> PM51 powers the TV back on (whole-chip reset)"});
+      event("exploratory_pm51_wake", 0x1f001c48, 1, 0x0a, "HYPOTHESIS: the PM51 standby program is not emulated; POWER restarts the main SoC from its reset vector");
+      std::fprintf(stderr, "EXPLORATORY standby: POWER pressed, the PM51 powers the TV back on (whole-chip reset)\n");
+      stop("the PM51 powered the TV back on after standby: whole-chip reset (EXPLORATORY standby model)", 0x1f001c48);
+    } else irLog_.push_back({dispatches_, function, r, false, "ignored: the TV is in standby (EXPLORATORY PM51 standby model; POWER wakes it)"});
+    return;
+  }
   int raw = -1;
   bool rawLiteral = function.rfind("raw=", 0) == 0;
   if (rawLiteral) raw = int(std::stoul(function.substr(4), nullptr, 0) & 255);
@@ -3251,6 +3266,7 @@ void Msd309Machine::publishPreviewLive() const {
       }
     }
     if (!options_.videoPlane.empty() && dramBacking_.size() > 0x006fbd85) { mix(dramBacking_[0x006fbd85]); mix(dramBacking_[0x006f8f8c]); }
+    mix(riu_.pm51Standby ? 0x5ba4db1ull : 0);
     if (options_.exploratoryMvopPlane) {
       mix(copro_.jpd.completed); mix(riu_.geYuvStretches);
       auto rd16=[&](uint32_t a,uint32_t& v){uint8_t lo=0,hi=0;if(!riu_.coproPeekByte(a,lo))return false;if(!riu_.coproPeekByte(a+1,hi))hi=0;v=lo|(uint32_t(hi)<<8);return true;};
@@ -3587,6 +3603,12 @@ void Msd309Machine::publishPreview() const {
     ++historyFrames_;
   }
   if (!options_.previewStore) return;
+  if (riu_.pm51Standby) {   // EXPLORATORY standby: the panel is unpowered, so the screen is black whatever the guest still has in its GOP windows
+    frame.bgra.assign(frame.bgra.size(), 0u); frame.covered.assign(frame.covered.size(), 0); frame.planeBgra.clear(); frame.planeYuv422.clear();
+    if (frame.empty()) { frame.width = 1360; frame.height = 768; frame.bgra.assign(size_t(1360) * 768, 0u); frame.covered.assign(size_t(1360) * 768, 0); }
+    frame.planeActive = false; frame.checksum = 0x5ba4db1ull;
+    frame.label = "EXPLORATORY STANDBY: the PM51 has powered the panel off (press POWER to wake)";
+  }
   options_.previewStore->setGuestStatus("MIPS dispatches " + std::to_string(dispatches_));
   options_.previewStore->publish(std::move(frame));
 }
@@ -4068,6 +4090,7 @@ std::string Msd309Machine::summary() const {
     <<",\n  \"vif_zero_input_state_sha256\": \""<<sha256(riu_.vifZeroInput().stateBytes())<<"\""
     <<",\n  \"vif_disconnected_antenna_hardware_verified\": false";
   if(options_.exploratoryCiDetectHigh)s<<",\n  \"exploratory_ci_detect_high\": true,\n  \"ci_detect_reads\": "<<riu_.ciDetectReads;
+  if(options_.exploratoryPm51Standby)s<<",\n  \"exploratory_pm51_standby\": {\"in_standby\": "<<(riu_.pm51Standby?"true":"false")<<", \"pm51_program_emulated\": false}";
   if(options_.exploratoryPqSramIdle)s<<",\n  \"exploratory_pq_sram_idle\": true,\n  \"pq_sram_submissions\": "<<riu_.pqSram().submissions<<",\n  \"pq_sram_commits\": "<<riu_.pqSram().commits<<",\n  \"pq_sram_state_sha256\": \""<<sha256(riu_.pqSram().stateBytes())<<"\"";
   if(options_.exploratoryPqDisabledPorts)s<<",\n  \"exploratory_pq_disabled_ports\": true";
   if(options_.candidateVdMcuProgram){

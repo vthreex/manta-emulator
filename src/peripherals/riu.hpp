@@ -455,6 +455,11 @@ public:
     exploratoryFetchRevisionByte_=int(byte);
   }
   bool exploratoryCiDetectHigh=false;
+  // EXPLORATORY standby handoff (--exploratory-pm51-standby, docs/ir-source-power.md): the original standby routine writes 1, 0, 0x10 to 1F001CA5,
+  // prints "Wait for PM51 standby" and polls 1F001C48 (PM XDATA 0E24) until the PM51 reports 2. The PM51 standby program is not emulated: this
+  // HYPOTHESIS answers 2 once the handoff sequence is seen, and marks the main SoC as powered off by the PM51 (pm51Standby).
+  bool exploratoryPm51Standby=false, pm51Standby=false;
+  uint32_t pm51KickSeq_=0;
   uint64_t ciDetectReads=0;
   void configureExploratoryCiDetectHigh(){
     exploratoryCiDetectHigh=true;bytes_[0x1f206891]={4,4};

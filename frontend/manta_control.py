@@ -268,6 +268,7 @@ class MainWindow(QMainWindow):
         self.session.speed.connect(self._on_speed)
         self.session.log.connect(self.log_line)
         self.session.state.connect(self.on_state)
+        self.session.power_on.connect(lambda: QTimer.singleShot(300, self.start))   # POWER after standby / firmware reset: boot the TV again
         self.session.frame.connect(self.on_frame)
         self.session.info.connect(self.on_info)
 

@@ -58,6 +58,7 @@ object EmulatorController {
     @Volatile private var thread: Thread? = null
     @Volatile var perf: PerfManager? = null
     private var lastStop = ""
+    private var currentMode: BootMode? = null
     private lateinit var installer: AssetInstaller
     private lateinit var appContext: Context
 
@@ -139,6 +140,7 @@ object EmulatorController {
     }
 
     private fun run(mode: BootMode) {
+        currentMode = mode
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
         try {
             if (!installer.installed()) {
@@ -212,7 +214,14 @@ object EmulatorController {
                 while (true) { val sc = scripts.poll() ?: break; runCatching { sc.done() } }
                 track?.release()
                 val why = lastStop.ifEmpty { "the emulated machine stopped" }
-                _state.value = EmuState.Stopped(if (why.contains("whole-chip reset")) "the firmware restarted the TV ($why)" else why)
+                if (why.contains("whole-chip reset")) {
+                    // The TV restarts itself: POWER after standby (EXPLORATORY PM51 standby model) boots it the way the user last started it; the
+                    // firmware's own reset after a USB update needs a cold boot so the new flash runs. The flash the firmware wrote is kept.
+                    _state.value = EmuState.Stopped("the TV is restarting ($why)")
+                    powerCycle(appContext, if (why.contains("PM51")) currentMode else BootMode.COLD)
+                    return
+                }
+                _state.value = EmuState.Stopped(why)
                 return
             }
             val now = SystemClock.elapsedRealtime()
