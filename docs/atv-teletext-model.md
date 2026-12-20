@@ -205,6 +205,11 @@ tests now require 1920x1080 output and 2,073,600 covered pixels.
   pinned by the original instructions, the reverse option contradicted the
   verified Hamming table, and `MANTA_TTX_REV` was read with `getenv` on
   every slot write (hot path).
+* Checked after the fixes on the Linux native build: from the live save state
+  (`site/live/state.snap`), TEXT shows firmware-drawn page 100 with the station
+  name and the body text, and two bodies give different frames
+  (`evidence/teletext-review-validation.json`,
+  `evidence/teletext-review-snapshot-resume.png`).
 * The early investigation log claiming TEXT does not open a page is obsolete
   (see "Verified connected output"); its useful facts are folded into the
   decoder-path section above.
