@@ -32,7 +32,7 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // fingerprint meant that copying a snapshot or moving the repository made every checkpoint unloadable. The file's
     // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
     // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
-    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
+    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
     "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
@@ -284,6 +284,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if(a=="--no-loop-skip")o.noLoopSkip=true;
       else if(a=="--exploratory-fast-jit")o.fastJit=true;
       else if(a=="--exploratory-usb-pendrive")o.exploratoryUsbPendrive=value(i);
+      else if(a=="--exploratory-usb-export")o.exploratoryUsbExport=value(i);
       else if(a=="--exploratory-ge-fill-ignore-reg00"){auto v=std::stoul(value(i),nullptr,0);if(v==0||(v&1)||(v&~0x8006ul))throw std::runtime_error("--exploratory-ge-fill-ignore-reg00 takes a mask within bits 1, 2 and 15 of GE register 00");o.exploratoryGeFillIgnoredReg00=unsigned(v);}
       else if(a=="--exploratory-ge-height5-full-copy")o.exploratoryGeHeight5Full=true;
       else if(a=="--exploratory-ge-copy-snapshot")o.exploratoryGeCopySnapshot=true;
@@ -602,6 +603,8 @@ static int appMain(const std::vector<std::string> &args) {
                 "--diagnostic-restore-by-identity-branch: DIAGNOSTIC ONLY: SerFlash write routine 8053CB80 branch whose both arms restore ISP 1C8 bit 2 to its tested value; requires --candidate-spi-nor-write\n"
                 "--exploratory-provenance-extensions: opt-in generic extensions of the unknown-bit tracking: an identity read-write-back of an unknown register byte (LBU/ANDI FF/SB to the same address) and bit-field INS keep their bit identities instead of stopping; off by default so the strict boot stays byte-identical; requires guarded exploration\n"
                 "--exploratory-usb-no-device: HYPOTHESIS: a guest-powered USB port-0 PHY with no device attached shows SE0, so USBC+0x10 line-state bits 7:6 read 0; all other USBC bits stay invalid; requires guarded exploration\n"
+                "--exploratory-usb-pendrive IMAGE|FOLDER: EXPLORATORY USB host (EHCI) + bulk-only mass-storage stick on port 0; a FOLDER becomes a 2 GiB FAT32 stick built in memory (free tail sparse). Remote functions usb-insert=IMAGE|FOLDER and usb-eject hot plug it; requires guarded exploration\n"
+                "--exploratory-usb-export DIR: copy NEW files the guest wrote on the stick (e.g. /_MSTPVR recordings) to DIR on usb-eject and at the summary; folder sticks default to their own folder; never overwrites\n"
                 "--diagnostic-usb-unpowered-dplus N: BRACKETING DIAGNOSTIC (run 0 and 1), not a reset value: line-state D+ (USBC+0x10 bit 6) of a USB port whose PHY the guest powered down; requires guarded exploration\n"
                 "--diagnostic-htotal-branch-join: DIAGNOSTIC ONLY, not hardware behavior: execute both original outcomes of the HTotal comparison at 80501BFC separately, mark every differing RAM cell/register unknown, resume at the join 80501758\n"
                 "--candidate-ge-bitblt: opt-in plain same-format RGB565/ARGB8888 0040 copies; requires GE queues; stretch/format C/alpha remain guarded\n"

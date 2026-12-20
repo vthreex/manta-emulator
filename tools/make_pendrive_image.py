@@ -166,9 +166,10 @@ def main():
     ap.add_argument('out'); ap.add_argument('root')
     ap.add_argument('--size-mib', type=int, default=128)
     ap.add_argument('--label', default='MANTA')
+    ap.add_argument('--cluster-kib', type=int, default=1, choices=(1, 2, 4, 8, 16, 32), help='FAT32 cluster size (default 1 KiB = 2 sectors)')
     a = ap.parse_args()
     total_sectors = a.size_mib * 1024 * 1024 // SECTOR - 2048
-    fs = Fat32(total_sectors, spc=2, label=a.label)
+    fs = Fat32(total_sectors, spc=a.cluster_kib * 2, label=a.label)
     part = fs.finish(a.root)
     mbr = bytearray(2048 * SECTOR)
     struct.pack_into('<I', mbr, 440, 0x4D414E54)

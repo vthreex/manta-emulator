@@ -147,6 +147,7 @@ struct Options {
   bool exploratoryCoproZeroUnknown=false; // LABELLED HYPOTHESIS: coprocessor registers with unknown semantics read as 0 (listed in the summary)
   bool candidateCoproRiu=false;
   bool diagnosticCoproBoundaryStop=false;
+  std::string exploratoryUsbExport;     // EXPLORATORY host output: copy NEW files the guest wrote on the stick here (folder sticks default to their folder); never overwrites
   std::string exploratoryUsbPendrive;   // EXPLORATORY: attach a USB mass-storage device (image file) to port 0 (peripherals/usb_host.hpp)
   bool exploratoryGeLine=false;   // EXPLORATORY: GE command 0x10 axis-aligned one-pixel line into format C (video/ge_line.hpp)
   bool exploratoryGeGradientFill=false;   // EXPLORATORY: GE command 0x2030 gradient rectangle fill into format C
@@ -294,6 +295,14 @@ class Msd309Machine {
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)
   uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0, vbiSlot_ = 0;   // EXPLORATORY: video of the generated input signal
   void insertUsbImage(const std::string& path);
+  void attachUsbStick(const std::string& path);
+  void ejectUsbStick();
+  void exportUsbFiles() const;
+  static constexpr uint64_t kUsbFolderStickMiB = 2048;   // EXPLORATORY folder sticks: capacity the guest sees (free tail is sparse)
+  std::string usbFolder_;
+  mutable std::string usbExportError_;               // export runs from the (const) summary too
+  mutable std::vector<std::string> usbExported_;
+  uint64_t usbStickFiles_ = 0, usbStickBytes_ = 0;
   void updateIrqLines();
   uint32_t irqLinesApplied_=0;
   uint64_t coproLoadInspections_=0;

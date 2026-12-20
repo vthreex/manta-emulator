@@ -1,4 +1,4 @@
-# Virtual USB pendrive (`--exploratory-usb-pendrive IMAGE`)
+# Virtual USB pendrive (`--exploratory-usb-pendrive IMAGE|FOLDER`)
 
 EXPLORATORY and opt-in. Strict mode is unchanged (the option is off by default and nothing here runs without it). Everything below that is not
 read from the original firmware is a labelled assumption, **not** a Titania4/MSD309 measurement.
@@ -38,7 +38,8 @@ read from the original firmware is a labelled assumption, **not** a Titania4/MSD
 
 ## Image tool
 
-`python tools/make_pendrive_image.py OUT.img DIR [--size-mib 128]` builds an MBR + FAT32 image (VFAT long names, 2 sectors/cluster) from a folder.
+`python tools/make_pendrive_image.py OUT.img DIR [--size-mib 128] [--cluster-kib 1|2|4|8|16|32]` builds an MBR + FAT32 image (VFAT long names, 1 KiB
+clusters by default) from a folder. The firmware's recorder refuses a 256 MiB stick ("No Disk Space"); use `--size-mib 1024 --cluster-kib 4` or a folder stick for REC.
 
 ## Results (original firmware, no patches)
 
@@ -102,3 +103,20 @@ What the original code requires and what had to be modelled:
   transaction (CS rise, WEL latched) when data mode starts; the original sequence proves the boundary (D8 must begin a new command).
 * Live profile adds `--exploratory-bdma-crc-miu` and `--exploratory-bdma-mem-copy`; both are allowed on snapshot load. Summary gains
   `spi_nor_blocked_by_protection` / `spi_nor_status_writes`.
+
+## Folder sticks, eject and export (2026-12-20)
+* `--exploratory-usb-pendrive FOLDER` and `usb-insert=FOLDER` accept a host folder. `src/storage/fat32_stick.hpp buildFolderStick` turns the whole tree
+  into a **2 GiB** MBR + FAT32 disk in memory (partition at LBA 2048, 32 reserved sectors, two FATs, 16 KiB clusters, VFAT long names with unique 8.3
+  aliases). Only metadata and file data are stored; the free tail is sparse (`UsbMassStorage(image, capacityBlocks)`): blocks there read as zero until the
+  guest writes them, so a 2 GiB stick costs what its files cost. The capacity matters: the firmware's PVR checks free space before it records.
+* `usb-eject` (remote function, Qt **Eject** button) unplugs the stick: PORTSC reports the disconnect (CCS 0, CSC 1, PE 0 with PEC, USBSTS port change) and
+  the firmware's own driver sees it go. Another `usb-insert=` is accepted afterwards (the model keeps the UHC registers it already holds).
+* Export: on `usb-eject`, and when the run summary is written while a stick is still in, `fat32::exportNewFiles` walks the FAT32 file system the guest
+  left on the stick and copies every file that does **not** exist on the host yet: into `--exploratory-usb-export DIR` if given, otherwise back into the
+  folder a folder stick was built from. Host files are never overwritten or deleted. This is how the firmware's recordings (`_MSTPVR/*.ts`) come out.
+* Summary `exploratory_usb_pendrive` gains `plugged`, `host_folder`, `folder_files`, `folder_bytes`, `capacity_mib`, `exported` and `export_error`.
+* Snapshots of a folder stick hash the built image, so they resume only with the same folder content (same rule as an image file).
+* Qt Control Centre: **Choose folder…** + **Plug in** sends `usb-insert=FOLDER` (unless MERGE.BIN signing is needed, which still builds an image);
+  **Eject** sends `usb-eject`. The web page still builds an image in the browser (no host folder there).
+* Tests: `core_tests` covers the sparse tail, WRITE(10) into it, unplug/replug, and a folder -> stick -> export round trip (long names, sub-folders,
+  multi-cluster file, no overwrite on a second export).

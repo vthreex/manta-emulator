@@ -7,6 +7,7 @@
 #include "snapshot/archive.hpp"
 #include <algorithm>
 #include <array>
+#include <map>
 #include <set>
 #include <cstdint>
 #include <cstdio>
@@ -21,10 +22,14 @@ namespace manta {
 
 class UsbMassStorage {
 public:
-  explicit UsbMassStorage(std::vector<uint8_t> image) : image_(std::move(image)) {
+  // capacityBlocks > image size: a sparse stick (host-folder sticks). Blocks past the stored image read as zero until the guest writes them;
+  // those writes live in a block map, so a 2 GiB stick costs only what the files and the guest's writes need.
+  explicit UsbMassStorage(std::vector<uint8_t> image, uint64_t capacityBlocks = 0) : image_(std::move(image)) {
     image_.resize((image_.size() + 511) / 512 * 512);
+    capacity_ = std::max<uint64_t>(capacityBlocks, image_.size() / 512);
     uint64_t h = 1469598103934665603ull;   // FNV-1a over the pristine image: a restored snapshot must be paired with the same file
     for (uint8_t b : image_) h = (h ^ b) * 1099511628211ull;
+    if (capacity_ != image_.size() / 512) h = (h ^ capacity_) * 1099511628211ull;   // sparse tail (unchanged hash for plain images)
     imageHash_ = h;
   }
   // The image file itself is never modified; guest WRITE(10) blocks live only in memory and are saved in snapshots (dirty blocks only).
@@ -38,14 +43,28 @@ public:
     if (a.loading()) { bot_ = Bot(bot); ctlStage_ = Stage(stage); }
     uint64_t n = a.count(dirty_.size());
     if (a.saving()) {
-      for (uint32_t lba : dirty_) { uint32_t l = lba; a(l); a.raw(&image_[size_t(lba) * 512], 512); }
+      for (uint32_t lba : dirty_) { uint32_t l = lba; a(l); a.raw(block(lba), 512); }
     } else {
       dirty_.clear();
-      for (uint64_t i = 0; i < n; ++i) { uint32_t l = 0; a(l); if (uint64_t(l) >= blocks()) throw snap::SnapshotError("snapshot USB block out of range"); a.raw(&image_[size_t(l) * 512], 512); dirty_.insert(l); }
+      for (uint64_t i = 0; i < n; ++i) { uint32_t l = 0; a(l); if (uint64_t(l) >= blocks()) throw snap::SnapshotError("snapshot USB block out of range"); a.raw(block(l), 512); dirty_.insert(l); }
     }
   }
-  uint64_t blocks() const { return image_.size() / 512; }
-  const std::vector<uint8_t>& image() const { return image_; }   // current contents including guest writes (diagnostic export)
+  uint64_t blocks() const { return capacity_; }
+  // Current contents including guest writes (diagnostic export, host-folder export), sparse tail expanded with zeros.
+  std::vector<uint8_t> image() const {
+    std::vector<uint8_t> out(image_);
+    out.resize(size_t(capacity_) * 512);
+    for (auto& [lba, b] : sparse_) std::memcpy(&out[size_t(lba) * 512], b.data(), 512);
+    return out;
+  }
+  void read(uint64_t lba, uint32_t n, uint8_t* dst) const {
+    for (uint32_t i = 0; i < n; ++i, dst += 512) {
+      const uint64_t l = lba + i;
+      if (l * 512 < image_.size()) std::memcpy(dst, &image_[size_t(l) * 512], 512);
+      else if (auto it = sparse_.find(uint32_t(l)); it != sparse_.end()) std::memcpy(dst, it->second.data(), 512);
+      else std::memset(dst, 0, 512);
+    }
+  }
   uint8_t address() const { return address_; }
   void busReset() { address_ = 0; config_ = 0; ctl_.clear(); ctlStage_ = None; bot_ = BotIdle; inq_.clear(); }
 
@@ -124,6 +143,14 @@ private:
   enum Bot { BotIdle, BotDataIn, BotDataOut, BotStatus } bot_ = BotIdle;
   std::vector<uint8_t> image_, ctl_, inq_, outBuf_;
   std::set<uint32_t> dirty_;
+  std::map<uint32_t, std::array<uint8_t, 512>> sparse_;   // written blocks past the stored image
+  uint64_t capacity_ = 0;
+  uint8_t* block(uint32_t lba) {   // writable storage of one block (allocated in the sparse map past the stored image)
+    if (uint64_t(lba) * 512 < image_.size()) return &image_[size_t(lba) * 512];
+    auto [it, fresh] = sparse_.try_emplace(lba);
+    if (fresh) it->second.fill(0);
+    return it->second.data();
+  }
   uint64_t imageHash_ = 0;
   size_t ctlOffset_ = 0, inqOffset_ = 0, outExpected_ = 0;
   bool ctlDeviceToHost_ = true, ctlStall_ = false;
@@ -209,7 +236,8 @@ private:
       uint32_t lba = uint32_t(cb[2] << 24 | cb[3] << 16 | cb[4] << 8 | cb[5]), n = uint32_t(cb[7] << 8 | cb[8]);
       if (uint64_t(lba) + n > blocks()) { fail(5, 0x21, len); break; }
       readBlocks += n;
-      dataIn(std::vector<uint8_t>(image_.begin() + size_t(lba) * 512, image_.begin() + size_t(lba + n) * 512), len);
+      std::vector<uint8_t> data(size_t(n) * 512); read(lba, n, data.data());
+      dataIn(data, len);
       break; }
     case 0x2a: {                                                                                   // WRITE(10): kept in memory only
       uint32_t lba = uint32_t(cb[2] << 24 | cb[3] << 16 | cb[4] << 8 | cb[5]), n = uint32_t(cb[7] << 8 | cb[8]);
@@ -221,8 +249,7 @@ private:
     }
   }
   void finishWrite() {
-    std::copy(outBuf_.begin(), outBuf_.begin() + outExpected_, image_.begin() + size_t(writeLba_) * 512);
-    for (size_t i = 0; i < outExpected_ / 512; ++i) dirty_.insert(writeLba_ + uint32_t(i));
+    for (size_t i = 0; i < outExpected_ / 512; ++i) { std::memcpy(block(writeLba_ + uint32_t(i)), &outBuf_[i * 512], 512); dirty_.insert(writeLba_ + uint32_t(i)); }
     writtenBlocks += outExpected_ / 512; outBuf_.clear(); queueStatus();
   }
 };
@@ -239,7 +266,18 @@ public:
   };
   static constexpr uint32_t kBase = 0x1f204800u, kSize = 0x200u;
 
-  void attach(std::vector<uint8_t> image) { dev_ = std::make_unique<UsbMassStorage>(std::move(image)); }
+  void attach(std::vector<uint8_t> image, uint64_t capacityBlocks = 0) { dev_ = std::make_unique<UsbMassStorage>(std::move(image), capacityBlocks); unplugged_ = false; }
+  // EXPLORATORY unplug ("usb-eject"): the port reports a disconnect (CCS 0, CSC 1, PE 0 with PEC). The device model keeps its contents (for
+  // the export of what the guest wrote) until another stick is inserted. Not part of snapshots: a restored machine has the stick plugged in.
+  void unplug() {
+    if (!dev_ || unplugged_) return;
+    unplugged_ = true; attached_ = false;
+    if (portEnabled_) { portEnabled_ = false; portsc_ |= 0x8u; }
+    portsc_ = (portsc_ & ~0x5u) | 0x2u;
+    sts_ |= 0x4u;   // USBSTS Port Change Detect
+    note("usb_pendrive_eject", 0, 0, "EXPLORATORY: pendrive removed from the running machine");
+  }
+  bool plugged() const { return dev_ && !unplugged_; }
   // Hot plug into a running machine (EXPLORATORY): the model takes over registers the guest already programmed while no model was present.
   // stored(idx) returns a guest-written UHC byte, or -1 when the guest never defined it (the model default then stays).
   void adopt(const std::function<int(int)>& stored) {
@@ -314,14 +352,14 @@ public:
 private:
   std::unique_ptr<UsbMassStorage> dev_;
   uint32_t cmd_ = 0x00080000, sts_ = 0, intr_ = 0, portsc_ = 0x1000;
-  bool attached_ = false, portReset_ = false, portEnabled_ = false;
+  bool attached_ = false, portReset_ = false, portEnabled_ = false, unplugged_ = false;
   std::array<uint8_t, 0x100> store_{};
   uint8_t hostSpeed_ = 0;   // hostSpeed_: 0 unknown/none, 2 = high-speed (log string "Host type:%x" of the original driver)
   uint64_t resetEnd_ = 0, lastScan_ = 0, attachTick_ = 0;
   static constexpr uint64_t kResetTicks = 20000;   // provisional port-reset duration (guest ticks)
 
   void attachCheck(uint64_t tick) {
-    if (attached_ || !bus.phyPowered || !bus.phyPowered(0)) return;
+    if (attached_ || unplugged_ || !bus.phyPowered || !bus.phyPowered(0)) return;
     attached_ = true; attachTick_ = tick;
     portsc_ |= 0x3;   // CCS | CSC
     sts_ |= 0x4;      // port change detect
@@ -458,7 +496,7 @@ private:
     uint32_t total = (tok >> 16) & 0x7fff, remaining = total;
     uint32_t toggle = tok >> 31;
     if (maxPkt == 0) maxPkt = 64;
-    if (!dev_ || devAddr != dev_->address() || !portEnabled_) {
+    if (!dev_ || unplugged_ || devAddr != dev_->address() || !portEnabled_) {
       note("usb_no_device_at_address", devAddr, ep, "transaction to an address nobody answers (Transaction Error)");
       return (tok & ~0xffu & ~0x80u) | 0x48;
     }

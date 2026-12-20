@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
         self.fps = 0.0
         self.osk_flag = False
         self.usb_files = []
+        self.usb_folder = None
         self.line_rows = {}
         self.sound_rows = {}
         self._flag_refreshing = False
@@ -566,7 +567,8 @@ class MainWindow(QMainWindow):
 
         # 1. USB stick
         usb_w, ul = tab_page()
-        c = Card('Virtual USB stick', 'Pick files or a folder and plug it in. Then SOURCE → USB (media) or Software Update on the TV.',
+        c = Card('Virtual USB stick', 'Pick files or a folder and plug it in. Then SOURCE → USB (media) or Software Update on the TV. '
+                 'A folder goes in as a 2 GiB stick: what the TV writes (REC recordings in _MSTPVR) is copied back into it on Eject.',
                  icon_name='usb', trailing=exp_pill())
         btns = QHBoxLayout()
         btns.setSpacing(8)
@@ -578,9 +580,12 @@ class MainWindow(QMainWindow):
         b_clear.clicked.connect(self._usb_clear)
         self.btn_usb_plug = button('Plug in', 'filled', 'usb')
         self.btn_usb_plug.clicked.connect(self._usb_plug_in)
+        self.btn_usb_eject = button('Eject', '', 'usb')
+        self.btn_usb_eject.clicked.connect(self._usb_eject)
         for b in (b_files, b_dir, b_clear):
             btns.addWidget(b)
         btns.addStretch(1)
+        btns.addWidget(self.btn_usb_eject)
         btns.addWidget(self.btn_usb_plug)
         c.body.addLayout(btns)
         self.chk_usb_merge = Switch('Prepare MERGE.BIN for Software Update',
@@ -1340,16 +1345,19 @@ class MainWindow(QMainWindow):
         files, _ = QFileDialog.getOpenFileNames(self, 'Choose files for virtual USB stick', str(REPO))
         if files:
             self.usb_files = list(files)
+            self.usb_folder = None
             self._usb_refresh_label()
 
     def _usb_choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, 'Choose folder for virtual USB stick', str(REPO))
         if folder:
             self.usb_files = [str(p) for p in sorted(Path(folder).iterdir()) if p.is_file()]
+            self.usb_folder = folder
             self._usb_refresh_label()
 
     def _usb_clear(self):
         self.usb_files = []
+        self.usb_folder = None
         self._usb_refresh_label()
 
     def _usb_refresh_label(self):
@@ -1363,6 +1371,17 @@ class MainWindow(QMainWindow):
         self.lbl_usb_status.setText(f'{len(self.usb_files)} file(s), {total / (1024 * 1024):.2f} MB: {names}')
 
     def _usb_plug_in(self):
+        folder = getattr(self, 'usb_folder', None)
+        has_merge = any(Path(f).name.upper() == 'MERGE.BIN' for f in self.usb_files)
+        if folder and not (has_merge and self.chk_usb_merge.isChecked()):
+            # The emulator builds the stick from the folder itself (whole tree, 2 GiB, sparse) and copies new files back on Eject.
+            if self.session.running():
+                self.session.send_key('usb-insert=' + folder.replace('\\', '/'))
+                self.lbl_usb_status.setText(f'Plugged in live: folder {folder} (new files the TV writes come back here on Eject)')
+                self.log_line(f'[UI] Sent KEY usb-insert={folder}')
+            else:
+                self.lbl_usb_status.setText('Start the emulator first, then click Plug in.')
+            return
         if not self.usb_files:
             QMessageBox.information(self, 'USB stick', 'Choose at least one file or folder first.')
             return
@@ -1377,6 +1396,15 @@ class MainWindow(QMainWindow):
             self.log_line(f'[UI] Sent KEY usb-insert={img_path}')
         else:
             self.lbl_usb_status.setText(f'Built {img_path} — start the emulator first, then click Plug in.')
+
+    def _usb_eject(self):
+        if not self.session.running():
+            self.lbl_usb_status.setText('The emulator is not running.')
+            return
+        self.session.send_key('usb-eject')
+        folder = getattr(self, 'usb_folder', None)
+        self.lbl_usb_status.setText('Ejected.' + (f' New files from the TV are copied into {folder}.' if folder else ''))
+        self.log_line('[UI] Sent KEY usb-eject')
 
     def _hdmi_browse_pic(self):
         p, _ = QFileDialog.getOpenFileName(self, 'HDMI input picture', str(REPO), 'Images (*.bmp *.png *.jpg *.jpeg);;All files (*)')
