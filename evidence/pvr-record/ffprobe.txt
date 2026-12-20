@@ -1,0 +1,18 @@
+    Last message repeated 7 times
+Input #0, mpegts, from 'rec5.ts':
+  Duration: 00:00:02.65, start: 4.789978, bitrate: 119658 kb/s
+  Program 1 
+    Metadata:
+      service_name    : Emu News
+      service_provider: Manta
+  Stream #0:0[0x100]: Video: mpeg2video (Main) ([2][0][0][0] / 0x0002), yuv420p(tv, progressive), 720x576 [SAR 1:1 DAR 5:4], 25 fps, 25 tbr, 90k tbn
+    Side data:
+      cpb: bitrate max/min/avg: 1200000/0/0 buffer size: 1015808 vbv_delay: N/A
+  Stream #0:1[0x101](pol): Audio: mp2 ([3][0][0][0] / 0x0003), 48000 Hz, stereo, fltp, 128 kb/s
+  Program 2 
+    Metadata:
+      service_name    : Emu Movies
+      service_provider: Manta
+  No Program
+  Stream #0:2[0x12]: Data: epg
+Unsupported codec with id 98306 for input stream 2

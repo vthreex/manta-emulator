@@ -10,6 +10,7 @@
 #include "board/mmio_read_mask.hpp"
 #include "board/htotal_join.hpp"
 #include "storage/sha256.hpp"
+#include "storage/fat32_stick.hpp"
 #include "video/gop.hpp"
 #include "video/gop_export.hpp"
 #include <iomanip>
@@ -407,6 +408,10 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   riu_.setPmBudget(o.pm51Budget);
   riu_.tspDmaShift = o.tspDmaShift;
   riu_.exploratoryBdmaMemCopy = o.exploratoryBdmaMemCopy;
+  if (o.exploratoryBdmaKsegAddr && !o.exploratoryBdmaMemCopy) throw std::runtime_error("--exploratory-bdma-kseg-addr requires --exploratory-bdma-mem-copy");
+  riu_.exploratoryBdmaKsegAddr = o.exploratoryBdmaKsegAddr;
+  if (o.exploratoryTspPvr && !(o.exploratoryDtvDemod && o.candidateTspPackets)) throw std::runtime_error("--exploratory-tsp-pvr needs --exploratory-dtv-demod and --candidate-tsp-packets");
+  riu_.exploratoryTspPvr = o.exploratoryTspPvr;
   if (o.exploratoryInputTiming) {
     const auto& t = *o.exploratoryInputTiming;
     riu_.inputTiming.on = true; riu_.inputTiming.hperiod = t[0]; riu_.inputTiming.vtotal = t[1]; riu_.inputTiming.sync = uint8_t(t[2]);
@@ -600,9 +605,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
       }else copro_.mipsWrote(a,n,v);};
   }
   if(!o.exploratoryUsbPendrive.empty()){
-    std::ifstream image(o.exploratoryUsbPendrive,std::ios::binary);
-    if(!image)throw std::runtime_error("cannot open USB pendrive image "+o.exploratoryUsbPendrive);
-    riu_.usbHost.attach(std::vector<uint8_t>((std::istreambuf_iterator<char>(image)),std::istreambuf_iterator<char>()));
+    attachUsbStick(o.exploratoryUsbPendrive);
     wireUsbBus();
   }
   if(!o.pm51History.empty() && !o.exploratoryPm51SpiStartup)
@@ -741,17 +744,56 @@ void Msd309Machine::wireUsbBus() {
 }
 // EXPLORATORY hot plug ("usb-insert=IMAGE" remote function, the web page's pendrive button): the same device model as --exploratory-usb-pendrive,
 // inserted into a running machine. The model adopts the UHC registers the guest already programmed; the firmware's own driver then sees the attach.
-void Msd309Machine::insertUsbImage(const std::string& path) {
-  if (riu_.usbHost.enabled()) throw std::runtime_error("a USB pendrive is already inserted");
+// A stick is an image file (32 KiB..2 GiB in whole sectors) or a host folder. A folder becomes a 2 GiB FAT32 stick built in memory
+// (storage/fat32_stick.hpp, sparse free tail); the folder itself is never modified except by the export of NEW files the guest wrote.
+void Msd309Machine::attachUsbStick(const std::string& path) {
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec)) {
+    auto stick = fat32::buildFolderStick(path, kUsbFolderStickMiB);
+    usbStickFiles_ = stick.files; usbStickBytes_ = stick.bytes;
+    riu_.usbHost.attach(std::move(stick.image), stick.capacityBlocks);
+    usbFolder_ = path;
+    return;
+  }
   std::ifstream image(path, std::ios::binary);
   if (!image) throw std::runtime_error("cannot open USB pendrive image " + path);
   std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(image)), std::istreambuf_iterator<char>());
   if (bytes.size() < 64 * 512 || bytes.size() % 512 || bytes.size() > (2048ull << 20)) throw std::runtime_error("USB pendrive image must be 32 KiB..2 GiB in whole sectors");
   riu_.usbHost.attach(std::move(bytes));
-  wireUsbBus();
-  riu_.usbHost.adopt([this](int idx) { return riu_.usbStoredByte(idx); });
+  usbFolder_.clear();
+}
+// EXPLORATORY hot plug ("usb-insert=IMAGE|FOLDER" remote function, the web page's pendrive button): the same device model as
+// --exploratory-usb-pendrive, inserted into a running machine. The model adopts the UHC registers the guest already programmed; the
+// firmware's own driver then sees the attach. After "usb-eject" another stick may be inserted (the model already holds the registers).
+void Msd309Machine::insertUsbImage(const std::string& path) {
+  if (riu_.usbHost.plugged()) throw std::runtime_error("a USB pendrive is already inserted");
+  const bool reinsert = riu_.usbHost.enabled();
+  attachUsbStick(path);
+  if (!reinsert) {
+    wireUsbBus();
+    riu_.usbHost.adopt([this](int idx) { return riu_.usbStoredByte(idx); });
+  }
   riu_.usbDeviceAttachedPort0 = true;
-  if (options_.exploratoryUsbPendrive.empty()) options_.exploratoryUsbPendrive = path;   // summary and snapshots treat it like the option
+  if (options_.exploratoryUsbPendrive.empty() || reinsert) options_.exploratoryUsbPendrive = path;   // summary and snapshots treat it like the option
+}
+// EXPLORATORY unplug ("usb-eject"): the port reports the disconnect to the firmware's driver, then new files are exported.
+void Msd309Machine::ejectUsbStick() {
+  if (!riu_.usbHost.plugged()) throw std::runtime_error("no USB pendrive is inserted");
+  riu_.usbHost.unplug();
+  exportUsbFiles();
+}
+// Copies files the guest created on the stick (e.g. the firmware's own /_MSTPVR recordings) to --exploratory-usb-export DIR, or back
+// into the folder a folder stick was built from. Never overwrites or deletes a host file.
+void Msd309Machine::exportUsbFiles() const {
+  const std::string dest = !options_.exploratoryUsbExport.empty() ? options_.exploratoryUsbExport : usbFolder_;
+  auto* dev = riu_.usbHost.device();
+  if (dest.empty() || !dev || !dev->writtenBlocks) return;
+  try {
+    for (auto& f : fat32::exportNewFiles([dev](uint64_t lba, uint32_t n, uint8_t* dst) {
+           if (lba + n > dev->blocks()) throw std::runtime_error("FAT32 walk past the end of the stick");
+           dev->read(lba, n, dst); }, dest))
+      usbExported_.push_back(f.string());
+  } catch (const std::exception& e) { usbExportError_ = e.what(); }
 }
 void Msd309Machine::attachCopro() {
   const size_t ramSize = std::min<size_t>(dramBacking_.size(), 0x08000000);
@@ -2907,6 +2949,7 @@ void Msd309Machine::mvdTick() {
 // EXPLORATORY MVD output model: a transport packet on the TS input whose PID the ORIGINAL firmware has programmed into a TSP PID
 // filter slot routed to the video decoder is decoded (MPEG-2, libmpeg2). The routing value comes from the firmware's own filter words.
 void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
+  riu_.pvrRecord(ts, virtualTime_.cycles(dispatches_));   // EXPLORATORY TSP PVR record engine (no-op unless --exploratory-tsp-pvr)
   if (!dtvVideo_ || ts.size() != 188) return;
   const uint32_t pid = uint32_t(ts[1] & 31) << 8 | ts[2];
   static const bool log = std::getenv("MANTA_TSP_FILTER_LOG") != nullptr;
@@ -3065,6 +3108,11 @@ void Msd309Machine::deliverIrFunction(const std::string& function, uint64_t requ
     else options_.exploratoryInputPicture = file.rfind("1:", 0) == 0 ? file.substr(2) : file;
     inputPicture_ = {};
     irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY input picture"});
+    return;
+  }
+  if (function == "usb-eject") {   // EXPLORATORY pendrive unplug (not a remote key)
+    try { ejectUsbStick(); irLog_.push_back({dispatches_, function, -1, true, "EXPLORATORY USB pendrive removed"}); }
+    catch (const std::exception& e) { irLog_.push_back({dispatches_, function, -1, false, std::string("USB eject failed: ") + e.what()}); }
     return;
   }
   if (function.rfind("usb-insert=", 0) == 0) {   // EXPLORATORY pendrive hot plug (not a remote key)
@@ -3686,9 +3734,11 @@ void Msd309Machine::dumpGuestRanges() const {
   }
 }
 std::string Msd309Machine::summary() const {
+  if (riu_.usbHost.plugged()) exportUsbFiles();   // EXPLORATORY: new guest files on a stick that is still inserted (eject exports earlier)
   if (!options_.diagnosticUsbSaveImage.empty()) if (auto* dev = riu_.usbHost.device()) {
     std::ofstream f(options_.diagnosticUsbSaveImage, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(dev->image().data()), std::streamsize(dev->image().size()));
+    const auto img = dev->image();
+    f.write(reinterpret_cast<const char*>(img.data()), std::streamsize(img.size()));
   }
   if (!options_.diagnosticDramDumpFile.empty() && uint64_t(options_.diagnosticDramDumpAddr) + options_.diagnosticDramDumpSize <= dramBacking_.size()) {
     std::ofstream d(options_.diagnosticDramDumpFile, std::ios::binary);
@@ -3954,6 +4004,13 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryAtvSignalPal)s<<",\n  \"exploratory_atv_signal\": {\"standard\": \"PAL-B/G 625/50 (generated waveform, signal-only measurement)\", \"line_clocks_27mhz\": "<<atvMeasurement_.lineClocks<<", \"hsync_width_clocks\": "<<atvMeasurement_.hsyncWidthClocks<<", \"lines_per_frame\": "<<atvMeasurement_.linesPerFrame<<", \"burst_pp_mv\": "<<int(atvMeasurement_.burstPeakToPeakVolts*1000)<<", \"pal_switch\": "<<(atvMeasurement_.palSwitch?"true":"false")<<", \"field_events\": "<<riu_.atvFieldEvents()<<", \"note\": \"register values are labelled hypotheses; zero fixtures elsewhere\"}";
   if(options_.exploratoryBdmaCrcMiu)s<<",\n  \"exploratory_bdma_crc_miu\": true";
+  if(options_.exploratoryTspPvr){
+    s<<",\n  \"exploratory_tsp_pvr\": {\"hardware_verified\": false, \"unit\": \"4-byte 90 kHz stamp (hypothesis) + 188-byte packet\", \"enables\": "<<riu_.pvrEnables<<", \"flushes\": "<<riu_.pvrFlushes<<", \"packets_recorded\": "<<riu_.pvrPackets<<", \"bytes\": "<<riu_.pvrBytes
+     <<", \"buffer_switches\": "<<riu_.pvrWraps<<", \"refused\": "<<riu_.pvrSkipped<<", \"packets_with_pvr_all_assumed_reset_0\": "<<riu_.pvrAssumedResetBits<<", \"write_address\": \""<<hex(riu_.pvrWrite_)<<"\"";
+    if(!riu_.pvrLastRefusal.empty())s<<", \"last_refusal\": \""<<jsonText(riu_.pvrLastRefusal)<<"\"";
+    s<<"}";
+  }
+  if(options_.exploratoryBdmaKsegAddr)s<<",\n  \"exploratory_bdma_kseg_addr\": true,\n  \"bdma_kseg_copies\": "<<riu_.bdmaKsegCopies;
   if(options_.gopSurface.on){
     auto a=options_.gopSurface.addrReg?riu_.registerPairAddress16(options_.gopSurface.addrReg):options_.gopSurface.address;
     s<<",\n  \"gop_surface_address\": \""<<hex(a)<<"\"";
@@ -4006,6 +4063,14 @@ std::string Msd309Machine::summary() const {
     auto& u=riu_.usbHost;
     s<<",\n  \"exploratory_usb_pendrive\": {\"transactions\": "<<u.transactions<<", \"qtds_retired\": "<<u.qtdsRetired<<", \"async_scans\": "<<u.scans;
     if(auto* d=u.device())s<<", \"scsi_commands\": "<<d->commands<<", \"blocks_read\": "<<d->readBlocks<<", \"blocks_written\": "<<d->writtenBlocks;
+    s<<", \"plugged\": "<<(u.plugged()?"true":"false");
+    if(!usbFolder_.empty())s<<", \"host_folder\": \""<<jsonText(usbFolder_)<<"\", \"folder_files\": "<<usbStickFiles_<<", \"folder_bytes\": "<<usbStickBytes_<<", \"capacity_mib\": "<<kUsbFolderStickMiB;
+    if(!usbExported_.empty()||!usbExportError_.empty()){
+      s<<", \"exported\": [";
+      for(size_t i=0;i<usbExported_.size();++i)s<<(i?", ":"")<<"\""<<jsonText(usbExported_[i])<<"\"";
+      s<<"]";
+      if(!usbExportError_.empty())s<<", \"export_error\": \""<<jsonText(usbExportError_)<<"\"";
+    }
     s<<", \"trace\": [";
     bool first=true;
     for(auto& t:u.trace){s<<(first?"":", ")<<"\""<<t<<"\"";first=false;}
@@ -4141,7 +4206,7 @@ std::string Msd309Machine::summary() const {
     s<<']';
     if(options_.exploratoryAudioDsp){
       const auto& st=riu_.audioDspStats;const MstarDsp* d=riu_.audioDsp();
-      s<<",\n  \"exploratory_audio_dsp\": {\"hardware_verified\": false, \"boots\": "<<st.boots<<", \"restarts\": "<<st.restarts
+      s<<",\n  \"exploratory_audio_dsp\": {\"hardware_verified\": false, \"unit\": \"4-byte 90 kHz stamp (hypothesis) + 188-byte packet\", \"boots\": "<<st.boots<<", \"restarts\": "<<st.restarts
         <<", \"last_start\": \""<<st.lastBoot<<"\", \"ext_base\": \""<<hex(st.extBase)<<"\", \"ext_unreadable_chunks\": "<<st.extUnreadableChunks
         <<", \"advances\": "<<st.advances<<", \"instructions\": "<<st.instructions<<", \"skipped_instructions\": "<<st.skipped
         <<", \"mailbox_reads\": "<<st.mailboxReads<<", \"mailbox_unknown_reads\": "<<st.mailboxUnknownReads<<", \"mailbox_writes\": "<<st.mailboxWrites
@@ -4151,7 +4216,7 @@ std::string Msd309Machine::summary() const {
       s<<'}';
     }
   }
-  if(options_.exploratoryOutputGain)s<<",\n  \"exploratory_output_gain\": {\"hardware_verified\": false, \"law\": \"1 dB per 1F225B18 step, 0x0C = 0 dB, 1F225B50[6:4] eighths, bit7 or 0x7F mute\", \"gain_now\": "<<outputGainNow()<<", \"changes\": ["
+  if(options_.exploratoryOutputGain)s<<",\n  \"exploratory_output_gain\": {\"hardware_verified\": false, \"unit\": \"4-byte 90 kHz stamp (hypothesis) + 188-byte packet\", \"law\": \"1 dB per 1F225B18 step, 0x0C = 0 dB, 1F225B50[6:4] eighths, bit7 or 0x7F mute\", \"gain_now\": "<<outputGainNow()<<", \"changes\": ["
     <<[&]{std::ostringstream o;for(size_t k=0;k<gainChanges_.size();++k){const auto& c=gainChanges_[k];o<<(k?",":"")<<"{\"dispatch\":"<<c.dispatch<<",\"vol1\":"<<c.vol1<<",\"vol2\":"<<c.vol2<<",\"gain\":"<<c.gain<<"}";}return o.str();}()<<"]}";
   if(options_.exploratoryVdMcuStartup)s<<",\n  \"exploratory_vd_mcu_startup\": true,\n  \"vd_mcu_instructions\": "<<riu_.vdMcuCpu().instructions()
     <<",\n  \"vd_mcu_upstream_ticks\": "<<riu_.vdMcuCpu().cycles()<<",\n  \"vd_mcu_pc\": \""<<hex(riu_.vdMcuCpu().pc())<<"\",\n  \"vd_mcu_stack\": "<<unsigned(riu_.vdMcuCpu().stack());

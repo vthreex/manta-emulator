@@ -10,6 +10,7 @@
 #include "peripherals/dvbt_registers.hpp"
 #include "storage/flash.hpp"
 #include "storage/sha256.hpp"
+#include "storage/fat32_stick.hpp"
 #include "board/unknown_observations.hpp"
 #include "board/preserved_bits.hpp"
 #include "board/audio_no_ack.hpp"

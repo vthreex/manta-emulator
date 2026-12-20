@@ -219,6 +219,7 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
   uint64_t prev = r.lastServiceDispatches;
   r.lastServiceDispatches = cur;
   c.last_pc = pc;
+  if (a.options.pcSampleEvery) ++a.m.pcSamples_[pc];   // --pc-sample (DIAGNOSTIC): native run boundaries, unweighted
   if (a.stopped) { c.halt = true; return; }
   if (r.pages.needsService(cur)) r.pages.service(c, cur);
   // the interpreter's hook runs these on exact multiples of 0x4000 dispatches; here on the first run boundary after crossing
@@ -261,6 +262,7 @@ void NativeAccess::finish(uint32_t pc, bool fatal) {
     f << s << '\n';
   }
   if (!m.options_.exportGopFrame.empty()) m.exportGopFrames();
+  if (!m.options_.dumpRanges.empty()) m.dumpGuestRanges();
   if (!m.options_.gopFrameHistory.empty()) {
     m.publishPreview();
     std::ofstream idx(m.options_.gopFrameHistory / "index.json");

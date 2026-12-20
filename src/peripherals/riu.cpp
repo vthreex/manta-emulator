@@ -2357,6 +2357,11 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
     for (unsigned i = 0; i < n; ++i)
       gpio_.write(a + i, bytes_[a + i].value, bytes_[a + i].known);
   }
+  if (exploratoryTspPvr && a <= 0x1f202b10 && a + n > 0x1f202b10) {   // EXPLORATORY PVR: FLUSH is a pulse (805d6f04 sets then clears it)
+    const uint32_t c = get(0x1f202b10, 1), k = knownBits(0x1f202b10, 1);
+    if ((k & 0x10) && (c & 0x10)) pvrRestart_ = true;
+    if ((k & 2) && !(c & 2)) pvrActive_ = false;
+  }
   if (a == 0x1f201300 && (n == 1 || n == 4)) {
     if (!uartEnabled_)
       uart.push_back(char(v & 255)); // raw candidate UART write capture only
@@ -2396,6 +2401,18 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       // EXPLORATORY (other-board firmware): device code 0x40 in both fields = MIU0 -> MIU0 byte copy, framed like the original flash copy 0x3035
       // (destination repeated in the poly field, seed 0). Inferred from that layout only; not hardware-verified.
       auto destination = get(0x1f201218, 2) | (get(0x1f20121c, 2) << 16);
+      // EXPLORATORY (--exploratory-bdma-kseg-addr): during REC the original PVR path (MSD309, callers of the 8054685x copy) programs
+      // KSEG0/KSEG1 CPU addresses (0x8xxxxxxx / 0xaxxxxxxx) instead of MIU byte addresses. Hypothesis: the engine decodes only the low
+      // 29 bits, like the CPU's own segment mapping. Unverified; without the option such a command still stops the run.
+      // Source and destination are decoded independently (the REC path mixes a KSEG1 source with a physical destination).
+      if (exploratoryBdmaKsegAddr && poly == destination) {
+        const auto kseg = [](uint64_t x) { return (x >> 29) == 4 || (x >> 29) == 5; };
+        if (kseg(src) || kseg(destination)) {
+          if (kseg(src)) src &= 0x1fffffffu;
+          if (kseg(destination)) destination &= 0x1fffffffu;
+          poly = destination; ++bdmaKsegCopies;
+        }
+      }
       if (bdmaPending_ || !len || src >= 0x08000000 || len > 0x08000000 - src || destination >= 0x08000000 || len > 0x08000000 - destination ||
           poly != destination || seed != 0) {
         stopReason = "unsupported BDMA memory-copy framing or bounds";
@@ -2453,5 +2470,73 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
           "stock programmed polynomial/seed and bounded flash source; "
           "candidate completion latency 64 dispatch ticks");
   }
+}
+
+// EXPLORATORY TSP PVR record engine ("str2mi", --exploratory-tsp-pvr). Field layout from the T3-family TSP register header (kogan-tv-gpl
+// mhal_tsp_reg.h), matched against what this firmware's own HAL writes (805d6d84 PVR enable, 805d6ee0 write-pointer read):
+//   Hw_Config4 0x1f202b10 bit1 PVR_ENABLE, bit4 FLUSH (write address <- head; a pulse, seen at the register write), bit6 PAUSE
+//   TsRec_Head 0x1f202b40/44 and TsRec_Tail 0x1f202b50/54 (buffer 0), 0x1f202a04/08 and 0x1f202a14/18 (buffer 1), 8-byte units
+//   TsRec_WPtr 0x1f202b58/5c (8-byte units, read by the firmware's recorder through MApi_DMX_Pvr_WriteGet)
+//   reg15b4 0x1f202b68/6c: bit16 PINGPONG, bit17 PVR_PID (record PIDs of filters with bit26 PVR_ENABLE), bit6 PVR_ALL
+// Record format: 192-byte units, a 4-byte header then the 188-byte packet. Evidence: the firmware's own recorder (80408f68) checks for the
+// 0x47 sync byte at offset 4 of every 6144-byte (32 x 192) block of its buffer and restarts the recording when it is missing. The firmware never
+// writes the TS_HEADER/PVR_ALL/ENDIAN bits, so they keep reset values this check implies but does not show directly.
+// Hypotheses (unverified): the header is the arrival time in 90 kHz ticks of the virtual clock, little-endian (the real timestamp source and
+// byte order are unknown); every input packet is checked once on arrival; at a buffer's tail the stream continues at the other ping-pong
+// buffer's head. The PVR buffer-ready interrupts are NOT raised (the recorder polls the write pointer). Other configurations are refused.
+void Riu::pvrRecord(std::span<const uint8_t> ts, uint64_t cycles) {
+  if (!exploratoryTspPvr || ts.size() != 188) return;
+  auto field = [this](uint32_t lo, uint32_t hi, uint32_t& out) {
+    if (knownBits(lo, 2) != 0xffff || (knownBits(hi, 2) & 0xff) != 0xff) return false;
+    out = ((get(lo, 2) | (get(hi, 2) & 0xff) << 16)) << 3; return true; };
+  const uint32_t cfgKnown = knownBits(0x1f202b10, 1), cfg = get(0x1f202b10, 1);
+  const bool enable = (cfgKnown & 2) && (cfg & 2) && !((cfgKnown & 0x40) && (cfg & 0x40));
+  auto refuse = [this](const char* why) { if (pvrLastRefusal != why) { pvrLastRefusal = why; event("tsp_pvr_refused", 0x1f202b10, 0, 0, why); } ++pvrSkipped; };
+  if (!enable) return;
+  uint32_t head0, tail0, head1, tail1;
+  if (!field(0x1f202b40, 0x1f202b44, head0) || !field(0x1f202b50, 0x1f202b54, tail0)) return refuse("EXPLORATORY PVR: buffer 0 head/tail not fully defined by the guest");
+  if ((knownBits(0x1f202b6c, 1) & 0x03) != 0x03) return refuse("EXPLORATORY PVR: PINGPONG/PVR_PID bits unknown");
+  // PVR_ALL (bit6) is never written by this firmware (its HAL only read-modify-writes other bits of reg15b4), so it holds its unknown reset
+  // value. HYPOTHESIS of this option: 0, consistent with the firmware selecting PVR_PID. Counted in pvrAssumedResetBits.
+  const uint32_t lowKnown = knownBits(0x1f202b68, 1);
+  if (!(lowKnown & 0x40)) ++pvrAssumedResetBits;
+  const uint32_t mode = get(0x1f202b6c, 1), low = get(0x1f202b68, 1) & (lowKnown | ~0x40u);
+  const bool pingpong = mode & 1;
+  if (pingpong && (!field(0x1f202a04, 0x1f202a08, head1) || !field(0x1f202a14, 0x1f202a18, tail1))) return refuse("EXPLORATORY PVR: buffer 1 head/tail not fully defined by the guest");
+  if (!pingpong) { head1 = head0; tail1 = tail0; }
+  if (tail0 < head0 + 192 || tail1 < head1 + 192) return refuse("EXPLORATORY PVR: empty record buffer");
+  if (!pvrActive_ || pvrRestart_) { if (!pvrActive_) ++pvrEnables; else ++pvrFlushes; pvrActive_ = true; pvrRestart_ = false; pvrWrite_ = head0; }
+  // Which packets: PVR_ALL records the whole input; PVR_PID records PIDs held by an enabled filter slot with bit26 set.
+  if (!(low & 0x40)) {
+    if (!(mode & 2)) return refuse("EXPLORATORY PVR: neither PVR_ALL nor PVR_PID selected");
+    const uint32_t pid = uint32_t(ts[1] & 31) << 8 | ts[2];
+    bool hit = false;
+    for (unsigned i = 0; i < 48 && !hit; ++i) {
+      const auto w = tspRawWord(0x210000 + 4 * i);
+      if ((w.known & 0x1fff) != 0x1fff || (w.value & 0x1fff) != pid) continue;
+      if (!(w.known & 0x04000000)) return refuse("EXPLORATORY PVR: PID filter PVR bit unknown");
+      hit = (w.value & 0x04000000) != 0;
+    }
+    if (!hit) return;
+  }
+  std::array<uint8_t, 192> unit{};
+  const uint32_t stamp = uint32_t(cycles * 90000 / 312000000);   // HYPOTHESIS: 90 kHz arrival time on the virtual 312 MHz clock
+  for (int i = 0; i < 4; ++i) unit[i] = uint8_t(stamp >> (8 * i));
+  std::copy(ts.begin(), ts.end(), unit.begin() + 4);
+  // A byte stream into MIU: a unit that crosses a buffer tail continues at the other buffer's head.
+  for (size_t done = 0; done < unit.size();) {
+    const bool inFirst = pvrWrite_ >= head0 && pvrWrite_ < tail0;
+    const bool inSecond = pvrWrite_ >= head1 && pvrWrite_ < tail1;
+    if (!inFirst && !inSecond) { pvrWrite_ = head0; ++pvrWraps; continue; }
+    const uint32_t tail = inFirst ? tail0 : tail1;
+    const size_t n = std::min<size_t>(unit.size() - done, tail - pvrWrite_);
+    if (!dramWritable || !dramWritable(pvrWrite_, n)) return refuse("EXPLORATORY PVR: record buffer is not guest RAM");
+    dramWrite(pvrWrite_, std::span<const uint8_t>(unit).subspan(done, n));
+    done += n; pvrWrite_ += uint32_t(n);
+    if (pvrWrite_ == tail) { pvrWrite_ = inFirst ? head1 : head0; ++pvrWraps; }
+  }
+  ++pvrPackets; pvrBytes += unit.size();
+  put(0x1f202b58, 2, (pvrWrite_ >> 3) & 0xffff);
+  put(0x1f202b5c, 2, (pvrWrite_ >> 19) & 0xff);
 }
 } // namespace manta

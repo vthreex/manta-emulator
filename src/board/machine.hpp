@@ -147,6 +147,7 @@ struct Options {
   bool exploratoryCoproZeroUnknown=false; // LABELLED HYPOTHESIS: coprocessor registers with unknown semantics read as 0 (listed in the summary)
   bool candidateCoproRiu=false;
   bool diagnosticCoproBoundaryStop=false;
+  std::string exploratoryUsbExport;     // EXPLORATORY host output: copy NEW files the guest wrote on the stick here (folder sticks default to their folder); never overwrites
   std::string exploratoryUsbPendrive;   // EXPLORATORY: attach a USB mass-storage device (image file) to port 0 (peripherals/usb_host.hpp)
   bool exploratoryGeLine=false;   // EXPLORATORY: GE command 0x10 axis-aligned one-pixel line into format C (video/ge_line.hpp)
   bool exploratoryGeGradientFill=false;   // EXPLORATORY: GE command 0x2030 gradient rectangle fill into format C
@@ -206,6 +207,8 @@ struct Options {
   uint32_t exploratoryMstarTimer = 0;      // --exploratory-mstar-timer N: guest cycles per tick of the assumed one-shot delay timer at 1F006040 (0 = off)
   std::vector<std::pair<uint32_t,uint8_t>> selfClearBits;   // --exploratory-self-clearing-bit ADDR:MASK (hex)
   bool exploratoryBdmaMemCopy = false;     // --exploratory-bdma-mem-copy
+  bool exploratoryTspPvr = false;          // --exploratory-tsp-pvr: TSP PVR record engine writes firmware-selected PIDs into its ping-pong buffer (hypothesis)
+  bool exploratoryBdmaKsegAddr = false;    // --exploratory-bdma-kseg-addr: KSEG0/1 addresses in MIU copies decode to their low 29 bits (hypothesis)
   unsigned tspDmaShift = 6;                // --exploratory-tsp-dma-shift N
   struct GopSurface { uint32_t address = 0, width = 0, height = 0, pitch = 0; bool on = false; uint32_t addrReg = 0; } gopSurface;   // addrReg != 0: address = ((reg+4 << 16) | reg) << 4 from the RIU (follows the firmware's framebuffer flips)   // --exploratory-gop-surface ADDR:WxH:PITCH
   std::map<std::string, std::string> sarKeyMap;   // host function -> "CHANNEL.BIN[.HOLD]" (configs/input/sar-keymap.tsv); EXPLORATORY local-keypad injection
@@ -295,6 +298,14 @@ class Msd309Machine {
   std::map<uint16_t, uint8_t> dmdRegs_;                 // EXPLORATORY teletext slicer (docs/atv-teletext-model.md)
   uint64_t vbiLast_ = 0; uint32_t vbiSeq_ = 0; bool vbiClockStarted_ = false;   // EXPLORATORY: video of the generated input signal
   void insertUsbImage(const std::string& path);
+  void attachUsbStick(const std::string& path);
+  void ejectUsbStick();
+  void exportUsbFiles() const;
+  static constexpr uint64_t kUsbFolderStickMiB = 2048;   // EXPLORATORY folder sticks: capacity the guest sees (free tail is sparse)
+  std::string usbFolder_;
+  mutable std::string usbExportError_;               // export runs from the (const) summary too
+  mutable std::vector<std::string> usbExported_;
+  uint64_t usbStickFiles_ = 0, usbStickBytes_ = 0;
   void updateIrqLines();
   uint32_t irqLinesApplied_=0;
   uint64_t coproLoadInspections_=0;

@@ -32,7 +32,7 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // fingerprint meant that copying a snapshot or moving the repository made every checkpoint unloadable. The file's
     // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
     // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
-    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
+    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
     "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
@@ -285,6 +285,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if(a=="--no-loop-skip")o.noLoopSkip=true;
       else if(a=="--exploratory-fast-jit")o.fastJit=true;
       else if(a=="--exploratory-usb-pendrive")o.exploratoryUsbPendrive=value(i);
+      else if(a=="--exploratory-usb-export")o.exploratoryUsbExport=value(i);
       else if(a=="--exploratory-ge-fill-ignore-reg00"){auto v=std::stoul(value(i),nullptr,0);if(v==0||(v&1)||(v&~0x8006ul))throw std::runtime_error("--exploratory-ge-fill-ignore-reg00 takes a mask within bits 1, 2 and 15 of GE register 00");o.exploratoryGeFillIgnoredReg00=unsigned(v);}
       else if(a=="--exploratory-ge-height5-full-copy")o.exploratoryGeHeight5Full=true;
       else if(a=="--exploratory-ge-copy-snapshot")o.exploratoryGeCopySnapshot=true;
@@ -486,6 +487,8 @@ static int appMain(const std::vector<std::string> &args) {
       }
       else if (a == "--exploratory-tsp-dma-shift") { auto n = std::stoul(value(i)); if (n < 6 || n > 8) throw std::runtime_error("--exploratory-tsp-dma-shift must be 6..8"); o.tspDmaShift = unsigned(n); }
       else if (a == "--exploratory-bdma-mem-copy") o.exploratoryBdmaMemCopy = true;
+      else if (a == "--exploratory-bdma-kseg-addr") o.exploratoryBdmaKsegAddr = true;
+      else if (a == "--exploratory-tsp-pvr") o.exploratoryTspPvr = true;
       else if (a == "--exploratory-gop-surface") {
         auto spec = value(i); unsigned w = 0, h = 0, p = 0; char* end = nullptr;
         bool reg = !spec.empty() && spec[0] == 'r';
@@ -534,6 +537,8 @@ static int appMain(const std::vector<std::string> &args) {
                "--exploratory-copro: EXPLORATORY run the original multimedia coprocessor image (OpenRISC) after the guest releases it; unknown registers stop it\n"
                "--exploratory-copro-mips-irq N: EXPLORATORY raise MIPS FIQ hardware interrupt N (32..63 or 96..127) when the coprocessor replies; needs the IRQ-capable engine\n"
                "--exploratory-ge-yuv-stretch: EXPLORATORY nearest stretch for packed YUV422 (format 0xE); needs --exploratory-ge-uniform-stretch\n"
+               "--exploratory-tsp-pvr: EXPLORATORY TSP PVR record engine: while the firmware enables PVR, input packets of PIDs it marked for recording (or all, PVR_ALL) are written to its ping-pong record buffer and the write pointer advances; buffer interrupts not raised; needs --exploratory-dtv-demod --candidate-tsp-packets\n"
+               "--exploratory-bdma-kseg-addr: EXPLORATORY HYPOTHESIS: BDMA MIU0 copies (mode 0x3030) whose source and destination are KSEG0/KSEG1 CPU addresses decode to the low 29 bits (the firmware's REC path programs 0xa3xxxxxx); requires --exploratory-bdma-mem-copy\n"
                "--exploratory-bdma-crc-miu: EXPLORATORY BDMA CRC32 over a DRAM source (mode 0x330 inferred from the original field layout, not verified)\n"
                "--exploratory-atv-signal pal: EXPLORATORY PAL (625/50) analog input for the AVD MCU: field events, line counter and HTotal derived from the PAL timing model; other AFEC bytes read as labelled zero fixtures; needs the AVD shared run, no absent-input flags\n"
                "--exploratory-atv-picture: EXPLORATORY preview only: show the generated PAL colour bars, decoded by a host-side decoder model, as the video plane (needs --exploratory-atv-signal pal)\n"
@@ -604,6 +609,8 @@ static int appMain(const std::vector<std::string> &args) {
                 "--diagnostic-restore-by-identity-branch: DIAGNOSTIC ONLY: SerFlash write routine 8053CB80 branch whose both arms restore ISP 1C8 bit 2 to its tested value; requires --candidate-spi-nor-write\n"
                 "--exploratory-provenance-extensions: opt-in generic extensions of the unknown-bit tracking: an identity read-write-back of an unknown register byte (LBU/ANDI FF/SB to the same address) and bit-field INS keep their bit identities instead of stopping; off by default so the strict boot stays byte-identical; requires guarded exploration\n"
                 "--exploratory-usb-no-device: HYPOTHESIS: a guest-powered USB port-0 PHY with no device attached shows SE0, so USBC+0x10 line-state bits 7:6 read 0; all other USBC bits stay invalid; requires guarded exploration\n"
+                "--exploratory-usb-pendrive IMAGE|FOLDER: EXPLORATORY USB host (EHCI) + bulk-only mass-storage stick on port 0; a FOLDER becomes a 2 GiB FAT32 stick built in memory (free tail sparse). Remote functions usb-insert=IMAGE|FOLDER and usb-eject hot plug it; requires guarded exploration\n"
+                "--exploratory-usb-export DIR: copy NEW files the guest wrote on the stick (e.g. /_MSTPVR recordings) to DIR on usb-eject and at the summary; folder sticks default to their own folder; never overwrites\n"
                 "--diagnostic-usb-unpowered-dplus N: BRACKETING DIAGNOSTIC (run 0 and 1), not a reset value: line-state D+ (USBC+0x10 bit 6) of a USB port whose PHY the guest powered down; requires guarded exploration\n"
                 "--diagnostic-htotal-branch-join: DIAGNOSTIC ONLY, not hardware behavior: execute both original outcomes of the HTotal comparison at 80501BFC separately, mark every differing RAM cell/register unknown, resume at the join 80501758\n"
                 "--candidate-ge-bitblt: opt-in plain same-format RGB565/ARGB8888 0040 copies; requires GE queues; stretch/format C/alpha remain guarded\n"

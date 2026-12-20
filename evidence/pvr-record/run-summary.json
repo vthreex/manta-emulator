@@ -1,0 +1,69 @@
+{
+ "run": "site/live profile from its NO SIGNAL snapshot, native engine (manta_native_linux), extra: --exploratory-bdma-kseg-addr --exploratory-tsp-pvr",
+ "ir_script": "1301M usb-insert=<host folder>, 1310M SOURCE(0x41), UP x5, OK (DTV), 1790M REC raw 0x53, 2100M usb-eject; run to 2150M",
+ "stop": "instruction budget exhausted",
+ "bdma_kseg_copies": 6,
+ "exploratory_tsp_pvr": {
+  "hardware_verified": false,
+  "unit": "4-byte 90 kHz stamp (hypothesis) + 188-byte packet",
+  "enables": 1,
+  "flushes": 0,
+  "packets_recorded": 208934,
+  "bytes": 40115328,
+  "buffer_switches": 45,
+  "refused": 0,
+  "packets_with_pvr_all_assumed_reset_0": 412766,
+  "write_address": "0x3734c80"
+ },
+ "exploratory_usb_pendrive": {
+  "transactions": 110943,
+  "qtds_retired": 110948,
+  "async_scans": 776641,
+  "scsi_commands": 36934,
+  "blocks_read": 29562,
+  "blocks_written": 196035,
+  "plugged": false,
+  "host_folder": "<host folder>",
+  "folder_files": 2,
+  "folder_bytes": 73269,
+  "capacity_mib": 2048,
+  "exported": [
+   "<host folder>/_MSTPVR/20261109_211007_[1 Emu News]_[Evening News].ts"
+  ]
+ },
+ "remote_log": [
+  {
+   "dispatch": 1301015911,
+   "function": "usb-insert=<host folder>",
+   "raw": -1,
+   "accepted": true,
+   "note": "EXPLORATORY USB pendrive inserted"
+  },
+  {
+   "dispatch": 1790012772,
+   "function": "raw=0x53",
+   "raw": 83,
+   "accepted": true,
+   "note": "queued in the PM IR FIFO (requested at dispatch 1790000000)"
+  },
+  {
+   "dispatch": 2100014438,
+   "function": "usb-eject",
+   "raw": -1,
+   "accepted": true,
+   "note": "EXPLORATORY USB pendrive removed"
+  }
+ ],
+ "recording": {
+  "name": "20261109_211007_[1 Emu News]_[Evening News].ts",
+  "bytes": 40480768,
+  "units_192": 210837,
+  "sync_at_offset_4_in_every_unit": true,
+  "sha256": "843a2a2f29bf6edb0e1f916a3b0df66b9947d6354a60316224daa5ae9e2b3af6"
+ },
+ "notes": [
+  "frame-from-recording.jpg: first decoded picture (ffmpeg) of a second run with --exploratory-tsp-packet-cycles 179237 (the 2.6 Mbit/s fixture at real-time pace on the 312 MHz virtual clock): 16000 units, 9 continuity gaps, 396 video frames decoded",
+  "This run (live cadence 12000 cycles/packet, ~15x real time): 5939 video frames decode; 44 continuity gaps come from packets the one-slot TSP input drops (tsp_input_overrun_packets), not from the recorder",
+  "The first 2048 units (393216 bytes) of the file are PID 0x1FFF null packets with a stamp unrelated to the engine's 90 kHz clock; not written by the PVR model, origin not traced"
+ ]
+}
