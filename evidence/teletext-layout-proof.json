@@ -1,7 +1,7 @@
 {
   "result": "PASS",
   "scope": "static original-firmware layout only",
-  "exact_instructions": 20,
+  "exact_instructions": 39,
   "hamming_codes": 16,
   "slot_copy_offset": 4,
   "copied_bytes": 44,
@@ -14,6 +14,10 @@
     8,
     9
   ],
+  "reader": "slot = base + (R-1)*48; consumes R up to W-1; reset sets R = W",
+  "packet_830_initial_page_ring_offset": 5,
+  "packet_830_ni_ring_offset": 11,
+  "packet_830_status_display_ring_offset": 24,
   "displayed_page_verified": false,
   "channel_name_verified": false
 }

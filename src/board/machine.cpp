@@ -2769,14 +2769,16 @@ std::vector<GopLayer> Msd309Machine::collectGopLayers() const {
 // firmware then polls the FIFO itself. Events the receiver cannot take yet (firmware has not enabled it) wait, they are never dropped silently.
 // EXPLORATORY VBI teletext slicer (docs/atv-teletext-model.md). The original driver (8052749C..805278xx) programs a DRAM ring buffer
 // (0x1F206E70/71/74 = address/8, 0x6E39 bit0 = MIU1, 0x6E75/78 = slots), reads the write index at 0x6E79/7C and "data present" at
-// 0x6E41 bit7; a slot is 48 bytes, the consumer (80455070) needs byte 5 = 0x27 and takes the 42-byte line (MRAG + 40) from byte 6.
-// While the tuner sits on a station the model writes standard EN 300 706 packets: 8/30 format 1 (status display = station name) and
-// page 100 (header + name + the station text). Rate and slot header bytes 0..4 are ASSUMPTIONS.
+// 0x6E41 bit7; a slot is 48 bytes, the consumer (80455070) needs byte 5 = 0x27 and takes the 42-byte line (MRAG + 40) from byte 6
+// (src/video/vbi_slot.hpp, statically pinned by tools/teletext_layout_proof.py). While the tuner sits on a station the model writes
+// standard EN 300 706 packets: 8/30 format 1 (initial page 100, NI, status display = station name) and page 100 (header + name +
+// the station text), or loops an uploaded packet file. Rate, write-index convention and slot bytes 0..4 are ASSUMPTIONS.
 void Msd309Machine::vbiFeed() {
   const int st = riu_.atvLockedStation();
   const uint8_t en = riu_.liveGet(0x1f206e3d);
   { static uint64_t lastLog = 0; static const bool vbiLog = std::getenv("MANTA_VBI_LOG") != nullptr; if (vbiLog && dispatches_ - lastLog > 50000000) { lastLog = dispatches_; std::fprintf(stderr, "VBI st=%d en=%02x base=%02x%02x%02x slots=%02x%02x\n", st, en, riu_.liveGet(0x1f206e74), riu_.liveGet(0x1f206e71), riu_.liveGet(0x1f206e70), riu_.liveGet(0x1f206e78), riu_.liveGet(0x1f206e75)); } }
-  if (st < 0 || !(en & 0x80)) { vbiLast_ = dispatches_; return; }
+  // Start the field clock on the first call (cold boot or snapshot load) instead of bursting a whole ring of catch-up packets.
+  if (st < 0 || !(en & 0x80) || !vbiClockStarted_ || dispatches_ < vbiLast_) { vbiLast_ = dispatches_; vbiClockStarted_ = true; if (st < 0 || !(en & 0x80)) return; }
   const uint32_t base = (uint32_t(riu_.liveGet(0x1f206e70)) | uint32_t(riu_.liveGet(0x1f206e71)) << 8 | uint32_t(riu_.liveGet(0x1f206e74)) << 16) << 3;
   const uint32_t slots = uint32_t(riu_.liveGet(0x1f206e75)) | uint32_t(riu_.liveGet(0x1f206e78)) << 8;
   const uint64_t phys = uint64_t(base) + ((riu_.liveGet(0x1f206e39) & 1) ? 0x08000000ull : 0);
@@ -2790,9 +2792,9 @@ void Msd309Machine::vbiFeed() {
   std::vector<std::string> rows; { std::string t = S.text; size_t a = 0; while (a <= t.size() && rows.size() < 20) { size_t e = t.find('~', a); if (e == std::string::npos) e = t.size(); rows.push_back(t.substr(a, e - a)); a = e + 1; } }
   const std::string name = S.name.empty() ? std::string("ATV ") + std::to_string(int(S.mhz)) : S.name;
   const unsigned pageRows = 3 + unsigned(rows.size());   // header, double-height name (2 rows), text rows
-  // Firmware can reconfigure the descriptor (including reducing its capacity).
-  // Keep the host producer inside the current ring before writing the first slot.
-  vbiSlot_ %= slots;
+  // Firmware can reconfigure the descriptor (including reducing its capacity). The write-index register is the producer position,
+  // so a snapshot or a smaller ring resumes inside the current ring before the first slot is written.
+  uint32_t next = vbiNextSlot(uint32_t(riu_.liveGet(0x1f206e79)) | uint32_t(riu_.liveGet(0x1f206e7c)) << 8, slots);
   for (unsigned i = 0; i < count; ++i) {
     uint8_t line[42]{}; const uint32_t sequence=vbiSeq_++; const unsigned k = sequence % (pageRows + 1);
     auto text = [&](unsigned at, const std::string& s, unsigned w) { for (unsigned j = 0; j < w; ++j) line[at + j] = par(j < s.size() ? uint8_t(s[j]) : uint8_t(' ')); };
@@ -2800,9 +2802,10 @@ void Msd309Machine::vbiFeed() {
       const size_t packet = size_t(sequence) % (S.teletextPackets.size()/42);
       std::copy_n(S.teletextPackets.data()+packet*42,42,line);
     } else if (k == pageRows) {   // packet 8/30 format 1
-      line[0] = ham[0 | (0 << 3)]; line[1] = ham[30 >> 1]; line[0] = ham[0 | ((30 & 1) << 3)];   // magazine 8 is coded 0
+      line[0] = ham[0]; line[1] = ham[30 >> 1];   // MRAG: magazine 8 is coded 0, packet 30 (R1 = 0, R2..R5 = 15)
       std::copy(teletextInitialPage100.begin(),teletextInitialPage100.end(),line+2);
       const auto ni=teletextNetworkId(S.networkId);line[9]=ni[0];line[10]=ni[1];
+      // Time offset, MJD, UTC and reserved bytes: 805C4140 stores these 13 raw bytes (NI first) but only NI is read back (805B66B8).
       line[11] = 0x00; for (unsigned j = 12; j < 22; ++j) line[j] = 0x15;
       text(22, name, 20);
     } else {
@@ -2814,13 +2817,12 @@ void Msd309Machine::vbiFeed() {
       else if(row==2) text(2,"",40); // reserved lower half of the double-height station name
       else text(2, rows[row - 3], 40);
     }
-    uint8_t* slot = dramBacking_.data() + phys + uint64_t(vbiSlot_) * 48; static const unsigned ttxOff = std::getenv("MANTA_TTX_OFF") ? unsigned(std::atoi(std::getenv("MANTA_TTX_OFF"))) : 6u;
-    if (!writeVbiSlot(slot, line, ttxOff, std::getenv("MANTA_TTX_REV") != nullptr))
-      throw std::runtime_error("MANTA_TTX_OFF must be between 0 and 6 (42 bytes in a 48-byte VBI slot)");
-    preservedBits_.overwriteKnownMemory(uint32_t(phys + uint64_t(vbiSlot_) * 48), 48); unknownObservations_.overwriteKnownMemory(uint32_t(phys + uint64_t(vbiSlot_) * 48), 48);
-    vbiSlot_ = (vbiSlot_ + 1) % slots;
+    const uint64_t at = phys + uint64_t(next) * vbiSlotBytes;
+    writeVbiSlot(dramBacking_.data() + at, line);
+    preservedBits_.overwriteKnownMemory(uint32_t(at), vbiSlotBytes); unknownObservations_.overwriteKnownMemory(uint32_t(at), vbiSlotBytes);
+    next = (next + 1) % slots;
   }
-  const uint32_t idx = vbiSlot_ ? vbiSlot_ : slots;   // 1-based index of the last written slot, as the driver reads it
+  const uint32_t idx = vbiWriteIndex(next, slots);   // ASSUMED: 1-based index of the last written slot (see vbi_slot.hpp)
   riu_.livePut(0x1f206e79, uint8_t(idx)); riu_.livePut(0x1f206e7c, uint8_t(idx >> 8));
   static const bool vbiLogW = std::getenv("MANTA_VBI_LOG") != nullptr; if (vbiLogW) std::fprintf(stderr, "VBIW idx=%u back=%02x count=%u\n", idx, riu_.liveGet(0x1f206e79), count);
   riu_.livePut(0x1f206e41, uint8_t(riu_.liveGet(0x1f206e41) | 0x80));
