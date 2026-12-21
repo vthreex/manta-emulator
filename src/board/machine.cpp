@@ -583,6 +583,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   riu_.exploratoryBdmaCrcMiu=o.exploratoryBdmaCrcMiu;
   if(o.exploratoryCopro){
     copro_.zeroUnknownReads=o.exploratoryCoproZeroUnknown;
+    copro_.uartPace=o.exploratoryCoproUartPace;
     copro_.mailRead=[this](uint32_t a,uint8_t& v){return riu_.coproPeekByte(a,v);};
     copro_.mailWrite=[this](uint32_t a,uint8_t v){riu_.coproPokeByte(a,v);};
     if(o.candidateTspPackets)copro_.tspFiqPending=[this]{

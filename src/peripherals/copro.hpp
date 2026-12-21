@@ -32,6 +32,7 @@ public:
   static constexpr uint32_t kIntcBase = 0x3290u, kIntcEnd = 0x3300u;
   uint8_t* ram = nullptr;
   size_t ramSize = 0;
+  bool uartPace = false;   // EXPLORATORY --exploratory-copro-uart-pace: a THR write keeps LSR THRE/TEMT clear for one character time (see uartWrite)
   bool zeroUnknownReads = false;                                          // LABELLED HYPOTHESIS: unknown registers read as 0
   std::function<std::optional<uint32_t>()> geStatusRead;                    // GE command-queue status register (RIU+0x501C) as the shared GE model reports it; unset = plain latch/zero behaviour
   std::function<bool(uint32_t, uint8_t&)> mailRead;                        // shared RIU byte storage (known bytes only)
@@ -183,7 +184,8 @@ private:
   std::array<uint32_t, 64> ring_{};
   uint64_t ringPos_ = 0;
   uint32_t watchLast_ = 0;
-  uint32_t dlab_ = 0;
+  uint32_t dlab_ = 0, uartDivisor_ = 0;
+  uint64_t uartBusyUntil_ = 0;
   Or1kObservations observations_;
   bool inInstruction_=false;
   uint32_t lastReadMask_=0xffffffffu;
@@ -277,7 +279,7 @@ private:
       std::memcpy(&v, ram + a, n);
       return v;
     }
-    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? 0x60u : (a & 7) == 2 ? 0x01u : 0u;
+    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? (uartPace && cpu_.instructions() < uartBusyUntil_ ? 0x00u : 0x60u) : (a & 7) == 2 ? 0x01u : 0u;
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow, v = 0;
       if (jpdEnabled && jpd.owns(off, n)) { v = jpd.read(off, n); ioNote(a, false, v); return v; }
@@ -383,7 +385,14 @@ private:
     }
     if (a >= 0x90000000u && a < 0x90000008u) {   // 16550: LCR bit 7 (DLAB) redirects offset 0/1 to the divisor latch
       if ((a & 7) == 3) dlab_ = v & 0x80;
-      else if ((a & 7) == 0 && !dlab_) uart.push_back(char(v));
+      else if ((a & 7) <= 1 && dlab_) uartDivisor_ = (a & 7) ? (uartDivisor_ & 0xffu) | (v & 0xffu) << 8 : (uartDivisor_ & 0xff00u) | (v & 0xffu);
+      else if ((a & 7) == 0 && !dlab_) {
+        uart.push_back(char(v));
+        // HYPOTHESIS (--exploratory-copro-uart-pace): the UART is clocked like the core (one instruction per clock), so a 10-bit character
+        // takes 16 x divisor x 10 instructions. Without it, prints finish instantly and the decoder's printing retry loops (e.g. the 16-try
+        // shared-memory version check at 0x73b0) end before the MIPS has published what they wait for.
+        if (uartPace) uartBusyUntil_ = cpu_.instructions() + 160ull * (uartDivisor_ ? uartDivisor_ : 1u);
+      }
       return;
     }
     if (a >= kWindow && a < kWindow + kWindowSize) {
