@@ -120,3 +120,24 @@ What the original code requires and what had to be modelled:
   **Eject** sends `usb-eject`. The web page still builds an image in the browser (no host folder there).
 * Tests: `core_tests` covers the sparse tail, WRITE(10) into it, unplug/replug, and a folder -> stick -> export round trip (long names, sub-folders,
   multi-cluster file, no overwrite on a second export).
+
+## Photos from the live profile: thumbnails and full screen (2026-12-21)
+From the site/live NO SIGNAL snapshot, PHOTO thumbnails and the full-screen viewer now work for baseline JPEGs. Flags on top of the live profile
+(the profile's mailbox-ack mmio-bits hypotheses `1f206700`/`1f206728`/`1f206729` must be dropped, as the Qt frontend already does with the real coprocessor):
+`--exploratory-copro --exploratory-copro-jpd --exploratory-copro-zero-unknown-reads --exploratory-ge-yuv-stretch --exploratory-mvop-plane --exploratory-copro-mips-irq 104`
+plus three new or extended EXPLORATORY options, each fixing one observed failure:
+
+| Option | Failure without it (original firmware's own messages) | What it assumes |
+|---|---|---|
+| `--exploratory-copro-uart-pace` | copro UART: `[ImageDecoder] ERROR!! Version Nth Mis-Match (60; 0)`: the decoder's 16-try check of the shared-memory version word (0x8AC0F0) finished before the MIPS had written it, because UART prints took no time | the copro UART reports busy (LSR THRE/TEMT clear) for 160 x divisor core clocks after each byte (UART clocked like the core) |
+| `--exploratory-copro-realtime` | job runs `INITED --> BEFORE WORKING --> WORKING`, then `WORKING --> STOPPED, error: 0x0002` and the TV shows "Unsupported File". MIPS `80438d58..80438dcc` reads shared word 3 (0x8AC00C, the copro heartbeat the copro bumps every 300 copro-ms at `6e40..74d0`) once per poll and sends stop (class 0x2B cmd 0x12) after 5 polls without change | the host's post-boot speed policy skipped the copro idle loop without servicing its tick interrupt, so the copro millisecond clock stood still. With this the idle loop runs 0x400 instructions per 0x4000 MIPS dispatches (enough to take the tick) and the rest is added to its timer; busy code runs 1:1. Measured cost: 1.8B-dispatch live run 23.6 s -> 25.1 s |
+| `--exploratory-ge-pitch-wrap` (extended from blend copy to plain BitBlt) | slideshow wipe transition: strict stop "GE BitBlt exceeds programmed pitch (dst right 1920 pitch 3840 ...)" | hypothesis B5: a row past the pitch is addressed linearly (counted in `ge_bitblt_pitch_wraps`) |
+
+The JPD model (`src/peripherals/jpd.hpp`) now also takes Y sampling 2x1 (4:2:2), 1x1 (4:4:4) and 1x2, and scale codes 2 and 3 (1/4, 1/8: the driver uses 1/4 for a 4032x3024 photo -> 1008x756).
+Copro mailbox meaning, from the copro's own task loop (`0x4ac0` maps the command to an event bit): class 0x2B cmd 0x10 = init, 0x11 = start decode, 0x12 = stop; replies 0x80 header info, 0x81 started, 0x82 stopped.
+STOPPED error 0x0001 = decode done (`[Still Image] Decode done.`), 0x0002 = stopped by the MIPS while working.
+
+Checked (evidence/usb-photo/): 640x480 4:2:0 (thumbnail, info box, full screen), 800x600 4:2:2 and 4:4:4, 4032x3024 4:2:0 at 1/4, all full screen;
+`before-unsupported-file.png` is the same 4:2:0 file without the new options.
+Not working / not modelled: progressive JPEGs (the firmware's software path feeds the JPD something the model rejects: "JPD: invalid Huffman code", then the MIPS restarts the copro);
+a JPEG with every component sampled 1x2 (ffmpeg `yuvj444p` output here) is refused by the original decoder itself (`[JPEG] init error, -226`), not by the model.

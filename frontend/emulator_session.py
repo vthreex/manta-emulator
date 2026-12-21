@@ -616,7 +616,10 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         elif (not unverified_image or code_matches_original(fw)) and '--native-cold-boot' in caps:
             args += ['--native-cpu', '--native-cold-boot']
     if st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps:
-        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane'):
+        # --exploratory-copro-uart-pace / --exploratory-copro-realtime: needed for USB photos (the decoder's version check and the media player's
+        # 300 ms coprocessor heartbeat); --exploratory-ge-pitch-wrap covers the photo slideshow's wipe transition.
+        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane',
+                   '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-ge-pitch-wrap'):
             if fl in caps and fl not in args:
                 args.append(fl)
         if '--exploratory-copro-mips-irq' in caps and '--exploratory-copro-mips-irq' not in args:
