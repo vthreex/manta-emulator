@@ -15,12 +15,16 @@ void Mpeg2Video::reset() {
   if (dec_->d) mpeg2_close(dec_->d);
   dec_->d = mpeg2_init();
   inPes_ = false; pesHeaderLeft_ = 0; pesHeader_.clear();
-  queue_.clear(); started_ = false; accepting_ = true; decodedSerial_ = 0;
+  queue_.clear(); started_ = false; accepting_ = true; flushed_ = false; decodedSerial_ = 0;
   bytesIn_ = bytesOut_ = 0; shownPts_ = 0; held_ = false;
 }
 
 void Mpeg2Video::feedPacket(std::span<const uint8_t> ts) {
   if (ts.size() != 188 || ts[0] != 0x47) return;
+  if (flushed_) {   // after a flush the decoder searches for a start: the player's padding packets carry none and are consumed
+    if (!(ts[1] & 0x40)) { const size_t n = payloadBytes(ts); bytesIn_ += n; bytesOut_ += n; return; }
+    flushed_ = false;
+  }
   // Input faster than the frame rate (a short clip looping on the aerial): when the buffer is full, refuse input and resume only at a
   // packet that starts a sequence header, so the decoder only ever sees whole groups of pictures (no broken references).
   if (!accepting_) {
@@ -39,6 +43,13 @@ size_t Mpeg2Video::payloadBytes(std::span<const uint8_t> ts) {
   if (!(afc & 1)) return 0;
   const size_t at = afc == 3 ? 5u + ts[4] : 4u;
   return at < 188 ? 188 - at : 0;
+}
+
+void Mpeg2Video::flush() {
+  if (dec_->d) mpeg2_reset(dec_->d, 1);
+  queue_.clear(); bytesOut_ = bytesIn_;
+  inPes_ = false; pesHeaderLeft_ = 0; pesHeader_.clear();
+  accepting_ = true; flushed_ = true;
 }
 
 void Mpeg2Video::hold(bool on, uint64_t cycles) {

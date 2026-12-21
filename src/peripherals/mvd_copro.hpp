@@ -58,6 +58,9 @@ public:
     } else video.advance(t);
     if (video.serial() != seen_) { seen_ = video.serial(); publish(); }
     const bool finished = lastFrameShow_ && seen_ && video.queued() == 0;
+    // Command state word, bit 3: all buffers empty (IsAllBufferEmpty, 0x9CFA4). The player waits for it after a flush.
+    const uint8_t state = uint8_t((doneBits_ & ~8u) | (video.queued() ? 0 : 8));
+    if (state != doneBits_) { doneBits_ = state; put8(frameInfo_ + 0x50, state); }
     if (finished != finished_) { finished_ = finished; put8(frameInfo_ + 0x54, finished); }
   }
 private:
@@ -68,6 +71,9 @@ private:
 
   void put8(uint32_t a, uint8_t v) { if (a < bankSize) bank[a] = v; }
   void put32(uint32_t a, uint32_t v) { if (a + 4 <= bankSize) std::memcpy(bank + a, &v, 4); }
+  // Decoder state as the original driver decodes it (table 0x129F30): 0 idle, 1 searching a sequence, 3 decoding, 5 waiting for the display,
+  // 17 searching a start code. ASSUMPTION: which state the real firmware reports when; the player only tests for idle and 17.
+  uint8_t status() const { return !active ? 0 : held ? 5 : video.queued() == 0 ? 17 : video.hasPicture() ? 3 : 1; }
   void hold(bool on) { if (held != on) { held = on; video.hold(on, now()); if (!on && clockMoved) clockMoved(); } }
   void publish() {
     if (volInfo_) {
@@ -115,6 +121,8 @@ private:
         else if (a[0] == 1) reply((streamStart_ + (size ? uint32_t(video.bytesOut() % size) : 0)) >> 3);
         break;
       }
+      case 0x34: a[1] = status(); break;           // 0x982DC
+      case 0x7a: video.flush(); break;             // drop the buffered stream (0x98E0C, sent by the driver's flush 0x99770)
       case 0x88: lastFrameShow_ = a[0]; break;     // keep the last frame at the end of the file (0x9A2C4)
       default: break;
     }

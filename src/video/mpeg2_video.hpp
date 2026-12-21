@@ -27,6 +27,7 @@ public:
   size_t room() const { return maxQueued_ > queue_.size() ? maxQueued_ - queue_.size() : 0; }   // packets it can still take
   void hold(bool on, uint64_t cycles);                       // freeze / resume the picture clock (the next picture is due at the resume)
   bool step(uint64_t cycles);                                // while held: decode until one more picture is shown; false = needs more input
+  void flush();                                              // drop everything not decoded yet, keep the shown picture; input restarts at the next PES packet
   uint64_t bytesIn() const { return bytesIn_; }              // payload bytes accepted
   uint64_t bytesOut() const { return bytesOut_; }            // payload bytes the decoder has taken
   uint32_t shownPts() const { return shownPts_; }            // 90 kHz presentation time of the shown picture (low 32 bits)
@@ -54,7 +55,7 @@ private:
   bool held_ = false, progressive_ = false;
   unsigned pixelWidth_ = 1, pixelHeight_ = 1;
   uint64_t dropped_ = 0, startCycles_ = 0, decodedSerial_ = 0;
-  bool started_ = false, accepting_ = true;
+  bool started_ = false, accepting_ = true, flushed_ = false;
   unsigned framePeriod_ = 1080000;   // 27 MHz units per picture (25 fps until a sequence header says otherwise)
   void takeDisplay();
   struct Decoder;
