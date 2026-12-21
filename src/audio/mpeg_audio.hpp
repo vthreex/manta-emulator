@@ -29,6 +29,8 @@ public:
   MpegAudio& operator=(const MpegAudio&) = delete;
   void reset();                                   // new stream (retune, different PID): queued input and decoder state dropped
   void feedPacket(std::span<const uint8_t> ts);   // one 188-byte transport packet of the firmware-selected audio PID (decoded on demand)
+  void setBuffer(size_t packets) { maxQueued_ = packets; }   // input buffer size (USB movie player: a whole buffer ahead)
+  void restartClock() { started_ = false; }        // the next input or advance() starts a new timeline (after a pause)
   // Decode queued data until the PCM due at virtual time `cycles` (312 MHz timebase) has been produced.
   void advance(uint64_t cycles);
   // Decoded PCM from another decoder model (src/audio/file_audio.hpp), through the same resampler, gain stage, tap and host ring.
@@ -65,6 +67,7 @@ private:
   struct Decoder;
   Decoder* dec_ = nullptr;
   std::deque<std::array<uint8_t, 188>> queue_;
+  size_t maxQueued_ = 384;                        // ~70 KB of transport packets: about 3 s of 192 kbit/s MP2
   std::vector<uint8_t> es_;                       // elementary stream bytes not yet decoded
   size_t esPos_ = 0, lastFrameBytes_ = 0;
   bool inPes_ = false;

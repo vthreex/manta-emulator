@@ -134,6 +134,7 @@ public:
   void start(uint32_t entry = 0x100) {   // 0x100 is the architectural OpenRISC reset vector
     rebind();
     cpu_.reset(entry);
+    uartBusyUntil_ = 0;   // counted in instructions since the reset
     intc_.fill(0); intcKnown_.fill(0); latch.clear(); dlab_ = 0; irqLine2_ = false;
     ++starts;
     started = true;

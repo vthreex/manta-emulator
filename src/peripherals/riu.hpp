@@ -33,6 +33,7 @@
 #include "video/gop_palette.hpp"
 #include "video/gop_update.hpp"
 #include "peripherals/tsp.hpp"
+#include "peripherals/tsp_filein.hpp"
 #include "cpu/openrisc.hpp"
 #include "peripherals/pm_boot.hpp"
 #include "peripherals/pm51.hpp"
@@ -209,6 +210,7 @@ class Riu {
   GopPalette palette_;
   TspQueue tsp_;
   std::optional<uint32_t> tspReadTarget_;
+  uint64_t stcBase_=0,stcSetAt_=0;
   uint64_t tspIndirectReads_=0,tspIndirectWrites_=0;
   TspDownload tspDownload_;
   uint32_t tspDownloadSource_=0;
@@ -991,6 +993,14 @@ public:
   uint64_t bdmaKsegCopies=0;
   // EXPLORATORY TSP PVR record engine (--exploratory-tsp-pvr, "str2mi"): see Riu::pvrRecord. Not in snapshots: the write address restarts at the
   // ping-pong head on the next enable/flush, so a snapshot taken mid-recording resumes with a jump the firmware's own reader sees as a wrap.
+  std::function<void(std::span<const uint8_t>)> tspFileInPacket;   // EXPLORATORY file input (set by --exploratory-copro-media): receives each 188-byte packet
+  // EXPLORATORY system time clock (set by --exploratory-copro-media): the movie player sets it through TSP registers 420488 (low 32 bits) and 420490
+  // (bit 32) and expects it to run. ASSUMPTION: 90 kHz of the emulator's clock, always running; the player sets it again when it leaves a pause.
+  bool stcRunning=false;
+  uint64_t stc(uint64_t tick)const{return (stcBase_+(tick-stcSetAt_)*3/10400)&0x1ffffffffull;}   // 312 MHz -> 90 kHz
+  std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take another block (unset: always)
+  void tspFileInService();
+  TspFileIn tspFileIn;
   bool exploratoryTspPvr=false;
   bool pvrActive_=false,pvrRestart_=false;
   uint32_t pvrWrite_=0;

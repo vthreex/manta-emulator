@@ -78,6 +78,7 @@ struct NativeAccess {
     return true;
   }
   void serviceRemote() { m.serviceVirtualRemote(); }
+  void movieTick() { m.movieTick(); }   // EXPLORATORY --exploratory-copro-media
   void preview() { m.publishPreviewLive(); }
   bool previewDue() { return m.previewDue(); }
   void finish(uint32_t pc, bool fatal);
@@ -241,6 +242,7 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
       } else {
         for (uint64_t i = 0; i < blocks; ++i) cp.run(0x4000);
       }
+      a.movieTick();
     }
     if (a.remoteWork()) a.serviceRemote();
     c.ext_irq = a.irqLines();

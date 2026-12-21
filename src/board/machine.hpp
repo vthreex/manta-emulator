@@ -18,6 +18,7 @@
 #include "peripherals/copro.hpp"
 #include "peripherals/hvd.hpp"
 #include "peripherals/copro_media.hpp"
+#include "peripherals/mvd_copro.hpp"
 #include "storage/flash.hpp"
 #include "board/unknown_observations.hpp"
 #include "board/preserved_bits.hpp"
@@ -274,6 +275,7 @@ class Msd309Machine {
   mutable uint64_t movieShown_ = 0;
   Hvd coproHvd_;                         // EXPLORATORY --exploratory-copro-media: H.264 decoder of the movie player
   CoproMedia coproMedia_;                // EXPLORATORY --exploratory-copro-media
+  MvdCopro mvdCopro_;   // EXPLORATORY MPEG-2 decoder commands of the movie player
   void startCopro(uint32_t riuAddress);
   void attachCopro();
   bool coproMediaRead(uint32_t off, unsigned n, uint32_t& v);    // EXPLORATORY --exploratory-copro-media
@@ -290,6 +292,12 @@ class Msd309Machine {
   Options::GopSurface currentGopSurface() const;   // register-driven mode: address, height and pitch follow the firmware's GOP window 4 registers
   void setDtvMuxes(const std::string& spec);
   void mvdCommand(uint8_t cmd);   // EXPLORATORY MVD command responder
+  std::pair<bool, bool> tspDecoderRoute(uint32_t pid) const;
+  void onMoviePacket(std::span<const uint8_t> ts);   // EXPLORATORY --exploratory-copro-media: TSP file input
+  void movieTick();
+  bool movieAudio_ = false;
+  uint64_t movieSerial() const;
+  InputPicture moviePicture() const;
   void mvdTick();                 // EXPLORATORY MVD "frame shown" interrupt while a DTV multiplex plays
   std::unique_ptr<Mpeg2Video> dtvVideo_; mutable uint64_t dtvVideoShown_ = 0; uint32_t dtvVideoPid_ = 0x1fff;   // EXPLORATORY MVD output model (src/video/mpeg2_video.hpp)
   void onDtvPacket(std::span<const uint8_t> ts);

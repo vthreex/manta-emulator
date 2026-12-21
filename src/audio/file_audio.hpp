@@ -34,7 +34,8 @@ public:
   MpegAudio out;                                                                     // output stage: resampler, gain, WAV tap, host ring
 
   void command(uint8_t value, uint64_t cycles);         // 2EEC bits 4:0
-  void reset();                                         // 2EE0 bit 6
+  void reset();
+  void hardReset() { reset(); tag_ = 0; }               // 2EE0 bit 6. ASSUMPTION: the DSP forgets the last tag; the movie player starts at 1 every time
   void tag(uint8_t value, uint64_t cycles);             // 2E2C low byte: a new value hands over the requested block
   void unreadLines(uint16_t lines) { unread_ = lines; } // 2E2A: how much of the block about to be handed over the file could not fill
   void advance(uint64_t cycles);                        // decode ahead, publish status, release the PCM that is due (312 MHz timebase)

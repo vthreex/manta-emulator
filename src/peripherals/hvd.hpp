@@ -190,7 +190,9 @@ private:
       case 0x20104: setState(kStop); break;
       case 0x20105: decodeOne(); break;
       case 0x20106: flush(); break;
-      case 0x20206: unitsPerSecond_ = arg == 1 ? 1000 : 90000; break;            // time unit: 0 = 90 kHz, 1 = ms
+      // Time unit of the picture times. The movie player sends 2 and then works in ms: it sets its clock to 90 x the time read here (0x64394..) and
+      // compares sound time stamps in ms with that clock / 90 (0x10BD8). ASSUMPTION: 0 = 90 kHz and every other value = ms.
+      case 0x20206: unitsPerSecond_ = arg ? 1000 : 90000; break;
       case 0x20302: speed_ = int(arg) == 0 ? 1 : int(arg); anchored_ = false; break;   // display speed: n = n times faster, -n = n times slower
       case 0x20308: dataEnd_ = arg != 0; tick(); break;                          // no more data will follow
       default: break;                              // accepted and logged; no visible effect in this model
