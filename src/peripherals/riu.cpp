@@ -1696,10 +1696,12 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       const auto committed=port.writeAddress();
       if(port.data(offset-4,uint8_t(v)) && exploratoryAudioDsp && base==0x1f225a00 && committed && *committed==0)seDspBootPending_=true;
       if(port.writeAddress()!=committed)event("audio_idma_word_upload",a,3,v,"original four byte-port phases committed one 24-bit word; no DSP execution or readiness");
-    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)))){
+    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)),
+        decDspMemory && base==0x1f225c00 && port.readAddress()?decDspMemory(*port.readAddress()):std::nullopt)){
       event("audio_idma_read_request",a,n,v,"original request copied addressed uploaded word to readback lanes; unwritten data remains unknown");
     }
   }
+  if(decDspWrite && a>=0x1f225c00 && a<0x1f225e00)decDspWrite(a-0x1f225c00,n);
   if(candidateAvdMcuProgram && (a==0x1f2068c1 || a==0x1f2068c5 || a==0x1f2068c8 || a==0x1f2068c9 || a==0x1f2068d8)){
     if(n!=1)throw std::runtime_error("AVD MCU programming requires byte access");
     auto cursor=avdMcuProgram_.cursor();

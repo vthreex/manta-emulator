@@ -361,6 +361,10 @@ public:
   bool candidateAvdMcuProgram=false;
   bool candidateAudioIdma=false;
   const AudioIdma& audioIdma(unsigned i)const{return audioIdma_[i];}
+  // EXPLORATORY file audio (src/audio/file_audio.hpp): the machine model behind the decoder DSP port 1F225C00. Unset = no model.
+  std::function<void(unsigned offset,unsigned n)> decDspWrite;            // after a guest write to 1F225C00+offset was stored
+  std::function<std::optional<uint32_t>(uint16_t address)> decDspMemory;                // IDMA read of decoder memory
+  void decDspPublish(unsigned offset,uint16_t v){bytes_[storageKey(0x1f225c00u+offset)]={uint8_t(v),255};bytes_[storageKey(0x1f225c01u+offset)]={uint8_t(v>>8),255};}
   // EXPLORATORY audio SE DSP (src/audio/mstar_dsp.hpp, docs/audio-dsp-core.md): runs the firmware's own uploaded sound-effects DSP
   // program (IDMA port 0 + its external window in guest DRAM) on the interpreted core. Needs candidateAudioIdma.
   bool exploratoryAudioDsp=false;

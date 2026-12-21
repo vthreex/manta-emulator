@@ -1,6 +1,7 @@
 #pragma once
 #include "video/mpeg2_video.hpp"
 #include "audio/mpeg_audio.hpp"
+#include "audio/file_audio.hpp"
 #include "audio/source_sound.hpp"
 #include "video/input_picture.hpp"
 #include <chrono>
@@ -117,6 +118,7 @@ struct Options {
   bool exploratoryDtvAudio = false;    // EXPLORATORY: decode the MPEG audio PID the firmware routes to its audio decoder (src/audio/mpeg_audio.hpp); output only
   bool exploratoryAudioDsp = false;   // EXPLORATORY: run the firmware's own SE audio DSP program on the interpreted core (src/audio/mstar_dsp.hpp); needs --candidate-audio-idma
   bool exploratoryOutputGain = false;  // EXPLORATORY: apply the firmware's speaker volume/mute (1F225B18/1F225B50) to the audio output models (src/audio/output_gain.hpp)
+  bool exploratoryFileAudio = false;   // EXPLORATORY: decoder DSP model for MPEG audio files, the MUSIC tab (src/audio/file_audio.hpp)
   bool exploratorySourceSound = false; // EXPLORATORY: play a host sound for the source the firmware selects and unmutes (src/audio/source_sound.hpp); output only
   std::string audioIdmaDump;           // diagnostic: write each audio IDMA port's uploaded words (addr16 + 3 bytes LE) to PREFIX-port-N.bin
   std::string audioWav;                // output: write the EXPLORATORY DTV / source sound (48 kHz stereo) to this WAV file
@@ -285,6 +287,8 @@ class Msd309Machine {
   std::unique_ptr<MpegAudio> dtvAudio_; uint32_t dtvAudioPid_ = 0x1fff; std::string dtvAudioFormat_; uint64_t dtvAudioFormatFrames_ = 0;   // EXPLORATORY MAD output model (src/audio/mpeg_audio.hpp)
   struct WavOut; std::unique_ptr<WavOut> wav_;
   std::unique_ptr<SourceSound> sourceSound_;   // EXPLORATORY source sound (src/audio/source_sound.hpp); source-sound=SRC[=FILE|tone|off]
+  std::unique_ptr<FileAudio> fileAudio_; uint64_t fileAudioReported_ = 0;   // EXPLORATORY decoder DSP file playback (src/audio/file_audio.hpp)
+  void serviceFileAudio();
   std::vector<int16_t> audioMix_;              // host read scratch (audioRead)
   std::string audibleSource() const;          // the source the firmware has routed to its unmuted speaker ("" = none); docs/source-sound-model.md
   std::string soundSource() const;            // the source routed to the audio input mux, muted or not ("" = not identified)
@@ -458,7 +462,7 @@ public:
   ~Msd309Machine();
   MpegAudio* dtvAudio() { return dtvAudio_.get(); }   // EXPLORATORY DTV audio output (null unless --exploratory-dtv-audio); host backends read() from it
   SourceSound* sourceSound() { return sourceSound_.get(); }   // EXPLORATORY source sound (null unless --exploratory-source-sound)
-  bool hasAudioOutput() const { return dtvAudio_ || sourceSound_; }
+  bool hasAudioOutput() const { return dtvAudio_ || sourceSound_ || fileAudio_; }
   void setAudioHost(bool output, bool pace);   // a host backend starts (or stops) reading: keep PCM for audioRead(), pace the producer to it
   size_t audioRead(int16_t* stereo, size_t frames);   // host side: every EXPLORATORY sound output mixed, 48 kHz stereo int16; returns frames written
   int run();
