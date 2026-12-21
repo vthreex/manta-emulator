@@ -78,7 +78,6 @@ struct NativeAccess {
     return true;
   }
   void serviceRemote() { m.serviceVirtualRemote(); }
-  bool movieActive() const { return m.mvdCopro_.active; }
   void movieTick() { if (m.mvdCopro_.active) m.movieTick(); }   // EXPLORATORY --exploratory-copro-media
   void preview() { m.publishPreviewLive(); }
   bool previewDue() { return m.previewDue(); }
@@ -229,22 +228,11 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
   if (blocks) {
     if (a.options.exploratoryCopro) {
       auto& cp = a.copro();
-      const uint32_t cpc = cp.pc();
       // Only sleep the OpenRISC idle loop AFTER the boot logo JPEG decode has completed (and boot is past 650M dispatches),
-      // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2.
+      // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2. Post-boot busy code runs at 1/16 MIPS rate
+      // so native MIPS speed stays near ~330 M/s (see Copro::slice; --exploratory-copro-realtime changes this).
       const bool postBoot = cp.jpd.completed >= 1 && cur >= 650000000ull;
-      const bool idleSleep = postBoot && !cp.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu;
-      if (idleSleep) {
-        cp.advanceTimer(blocks * 0x4000);
-      } else if (postBoot) {
-        // Post-boot (e.g. ATV/DTV): run OpenRISC at 1/16 MIPS rate (1024 insns per 16384 MIPS insns) so it stays responsive
-        // to mailbox/TSP interrupts without dragging native MIPS speed from ~330 M/s down to ~7 M/s!
-        // A playing movie needs more: the player feeds its decoder in busy-wait loops.
-        const uint64_t slice = a.movieActive() ? 0x2000 : 0x400;
-        for (uint64_t i = 0; i < blocks; ++i) cp.run(slice);
-      } else {
-        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x4000);
-      }
+      for (uint64_t i = 0; i < blocks; ++i) cp.slice(postBoot);
       a.movieTick();
     }
     if (a.remoteWork()) a.serviceRemote();

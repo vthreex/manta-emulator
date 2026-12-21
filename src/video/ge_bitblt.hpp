@@ -7,11 +7,13 @@ namespace manta {
 struct GeBitBlt {
   uint32_t source=0,destination=0,sourcePitch=0,pitch=0;
   uint32_t sourceX=0,sourceY=0,left=0,top=0,right=0,bottom=0;
-  unsigned bpp=0;bool empty=false;
+  unsigned bpp=0;bool empty=false,wrapped=false;
   // yuvRelax (EXPLORATORY, opt-in with --exploratory-ge-yuv-stretch): also accepts source=destination format 0xE (packed 16-bit, copied byte for byte), register 59
   // equal to the GE-init default 0x0040 (as the fill model does), and a programmed source height 5 rows short of the destination rectangle (the original library's
   // "height - 5" programming, hypothesis H5: the hardware processes the full destination rectangle).
-  static GeBitBlt decode(uint16_t command,const GeRectFill::Register& reg,bool yuvRelax=false,bool fullHeight=false){
+  // pitchWrap (EXPLORATORY B5, --exploratory-ge-pitch-wrap, same hypothesis as the blend copy): a row that ends past the programmed pitch is addressed
+  // linearly, so its tail lands at the start of the next row (the photo slideshow's wipe transition programs right edge = 1920 on a 1920-wide buffer).
+  static GeBitBlt decode(uint16_t command,const GeRectFill::Register& reg,bool yuvRelax=false,bool fullHeight=false,bool pitchWrap=false){
     if(command!=0x40)throw std::runtime_error("GE BitBlt stretch/filter/mode unsupported");
     auto field=[&](unsigned index,uint16_t mask=0xffff){auto [value,known]=reg(index);
       if((known&mask)!=mask)throw std::runtime_error("GE BitBlt field contains unknown bits");
@@ -50,8 +52,10 @@ struct GeBitBlt {
     auto width=p.right-p.left+1,height=p.bottom-p.top+1;
     if(p.sourceX+width>4096 || p.sourceY+height>4096)
       throw std::runtime_error("GE BitBlt source endpoint outside corroborated coordinate range");
-    if(uint64_t(p.right+1)*p.bpp>p.pitch || uint64_t(p.sourceX+width)*p.bpp>p.sourcePitch)
-      throw std::runtime_error("GE BitBlt exceeds programmed pitch");
+    if(uint64_t(p.right+1)*p.bpp>p.pitch || uint64_t(p.sourceX+width)*p.bpp>p.sourcePitch){
+      if(pitchWrap)p.wrapped=true;else
+      throw std::runtime_error("GE BitBlt exceeds programmed pitch (dst right "+std::to_string(p.right)+" pitch "+std::to_string(p.pitch)+", src x "+std::to_string(p.sourceX)+" width "+std::to_string(width)+" pitch "+std::to_string(p.sourcePitch)+", bpp "+std::to_string(p.bpp)+")");
+    }
     uint64_t ss=uint64_t(p.source)+uint64_t(p.sourceY)*p.sourcePitch+p.sourceX*p.bpp;
     uint64_t se=ss+uint64_t(height-1)*p.sourcePitch+width*p.bpp;
     uint64_t ds=uint64_t(p.destination)+uint64_t(p.top)*p.pitch+p.left*p.bpp;

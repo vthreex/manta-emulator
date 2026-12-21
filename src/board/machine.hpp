@@ -110,6 +110,7 @@ struct Options {
   std::string exploratoryCoproDumpStart; // write DRAM and the mailbox bytes to FILE / FILE.mail when the coprocessor is released (offline harness input)
   bool exploratoryCoproMedia=false;      // EXPLORATORY: the coprocessor's movie player reaches the TSP model and the media decoder model
   bool exploratoryCoproUartPace=false;   // EXPLORATORY: coprocessor UART TX takes one character time (16 x divisor x 10 core instructions, hypothesis)
+  bool exploratoryCoproRealtime=false;   // EXPLORATORY: coprocessor time follows MIPS time after boot (Copro::slice)
   int exploratoryCoproMipsIrq=-1;       // EXPLORATORY: hardware interrupt index (FIQ bank 1/3: 32..63, 96..127) raised toward the MIPS when the coprocessor fires its reply mailbox; -1 = none
   bool exploratoryGeYuvStretch=false;   // EXPLORATORY: nearest stretch for packed YUV422 (GE format 0xE -> 0xE); needs --exploratory-ge-uniform-stretch
   bool exploratoryBdmaCrcMiu=false;     // EXPLORATORY: BDMA CRC32 with a DRAM source (mode 0x330, inferred)

@@ -53,3 +53,6 @@ hypothesis H5) into `0x03230000`. Both framebuffers are byte-identical and show 
 Measured with a snapshot saved at 560M dispatches (coprocessor, JPD and FIQ state are part of the save state).
 Not shown on any display layer yet: through 1.5B dispatches the only enabled GOP window is the OSD bar (bank 4); GOP register writes since 416M are all bank 4, and the MVOP (`0x1F202400` block) only
 receives timing writes. Whatever scans `0x03230000` out (or whether the original shows it at a later UI state) is still unknown.
+
+## 2026-12-21: more sampling factors and scales
+The model now accepts Y sampling 1x1, 2x1, 1x2 and 2x2 (MCU = Y blocks in raster order, then Cb, Cr) and scale codes 0..3 (N = 8, 4, 2, 1-point IDCT). Output stays packed 4:2:2; 4:4:4 chroma is taken at the even pixel (assumption). Checked on USB photos: 800x600 4:2:2 and 4:4:4, 4032x3024 4:2:0 at 1/4 (see usb-pendrive.md). Still refused: Y sampling 3 (=4), grayscale, SUVQ, and what the driver feeds it for progressive JPEGs.

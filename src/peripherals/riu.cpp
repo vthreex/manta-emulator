@@ -2062,7 +2062,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       GeBitBlt plan;
       try{
         plan=GeBitBlt::decode(uint16_t(v),[&](unsigned index){auto address=0x1f205000+4*index;
-          return geRegPair(address);},exploratoryGeYuvStretch,exploratoryGeHeight5Full);
+          return geRegPair(address);},exploratoryGeYuvStretch,exploratoryGeHeight5Full,exploratoryGePitchWrap);
       }catch(const std::exception& error){
         // Observation only: the exact exception text is a tested contract; the register file travels in the summary.
         guardedStretchDetail_=std::string("plain-BitBlt decode refused (cmd ")+std::to_string(unsigned(v&0xffff))+"): "+error.what()+(copyRefusal_.empty()?"":"; exploratory blend-copy refused: "+copyRefusal_)+"; GE registers (index=value):";
@@ -2077,7 +2077,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         throw;
       }
       raster=[this,plan]{
-        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;
+        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;if(plan.wrapped)++geBitBltPitchWraps;
         auto count=plan.empty?0u:(plan.right-plan.left+1)*(plan.bottom-plan.top+1);
         geBitBltPixels+=count;
         event("ge_bitblt_retired",plan.destination,plan.pitch,count,

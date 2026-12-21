@@ -584,6 +584,7 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
   if(o.exploratoryCopro){
     copro_.zeroUnknownReads=o.exploratoryCoproZeroUnknown;
     copro_.uartPace=o.exploratoryCoproUartPace;
+    copro_.realtime=o.exploratoryCoproRealtime;
     copro_.mailRead=[this](uint32_t a,uint8_t& v){return riu_.coproPeekByte(a,v);};
     copro_.mailWrite=[this](uint32_t a,uint8_t v){riu_.coproPokeByte(a,v);};
     if(o.candidateTspPackets)copro_.tspFiqPending=[this]{
@@ -1127,9 +1128,7 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
   if(!m.options_.fastJit)++m.dispatches_;   // fast mode: the block hook already counted this instruction
   if(!m.options_.fastJit && m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff)==0){
     const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
-    const uint32_t cpc = m.copro_.pc();
-    if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
-    else m.copro_.run(postBoot ? 0x400 : 0x4000);
+    m.copro_.slice(postBoot);
     if (m.mvdCopro_.active) m.movieTick();
   }
   if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
@@ -1671,9 +1670,7 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
   if ((d >> 14) == (m.dispatches_ >> 14)) return;
   if (m.options_.exploratoryCopro) {
     const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
-    const uint32_t cpc = m.copro_.pc();
-    if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
-    else m.copro_.run(postBoot ? 0x400 : 0x4000);
+    m.copro_.slice(postBoot);
     if (m.mvdCopro_.active) m.movieTick();
   }
   if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) m.serviceVirtualRemote();
@@ -4153,7 +4150,7 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryGeCopySnapshot)s<<",\n  \"exploratory_ge_copy_snapshot\": true";
   if(options_.exploratoryGeHeight5Full)s<<",\n  \"exploratory_ge_height5_full_copy\": true";
-  if(options_.exploratoryGePitchWrap)s<<",\n  \"exploratory_ge_pitch_wrap\": true,\n  \"ge_blend_copy_pitch_wraps\": "<<riu_.geBlendCopyPitchWraps;
+  if(options_.exploratoryGePitchWrap)s<<",\n  \"exploratory_ge_pitch_wrap\": true,\n  \"ge_blend_copy_pitch_wraps\": "<<riu_.geBlendCopyPitchWraps<<",\n  \"ge_bitblt_pitch_wraps\": "<<riu_.geBitBltPitchWraps;
   if(options_.exploratoryGeBlendCopy)s<<",\n  \"exploratory_ge_blend_copy\": true,\n  \"ge_blend_copies_retired\": "<<riu_.geBlendCopies<<",\n  \"ge_blend_copy_pixels_written\": "<<riu_.geBlendCopyPixels;
   if(options_.exploratoryGeI2Glyph)s<<",\n  \"exploratory_ge_i2_glyph\": true,\n  \"ge_i2_glyphs_retired\": "<<riu_.geI2Glyphs<<",\n  \"ge_i2_glyph_pixels_written\": "<<riu_.geI2GlyphPixels;
   if(options_.diagnosticVifCrLock>=0)s<<",\n  \"diagnostic_vif_cr_lock\": "<<options_.diagnosticVifCrLock;
