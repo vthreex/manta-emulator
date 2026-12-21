@@ -590,7 +590,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if (t == "--exploratory-ge-pitch-wrap") continue;   // stateless decode rule (HYPOTHESIS B5), set from the options; its counter starts at 0 after a restore
     // Coprocessor / JPD / FIQ / YUV-stretch / zero-unknown diagnostics: all read at run time, none has state in the snapshot (the coprocessor model refuses a snapshot taken
     // after the guest released the core).
-    if (t == "--exploratory-copro" || t == "--exploratory-copro-uart-pace" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-bdma-kseg-addr" || t == "--exploratory-tsp-pvr" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||
+    if (t == "--exploratory-copro" || t == "--exploratory-copro-uart-pace", "--exploratory-copro-realtime" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-bdma-kseg-addr" || t == "--exploratory-tsp-pvr" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||
         t == "--diagnostic-riu-zero-unknown-reads" || t == "--fast-mmio") continue;
     if (t == "--exploratory-copro-mips-irq" || t == "--exploratory-copro-jpd-dump" || t == "--exploratory-copro-capture" || t == "--exploratory-copro-watch" ||
         t == "--exploratory-copro-dump-start") { ++i; continue; }

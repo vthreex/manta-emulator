@@ -190,6 +190,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-copro-jpd")o.exploratoryCoproJpd=true;
       else if (a == "--exploratory-copro-jpd-dump")o.exploratoryCoproJpdDump=value(i);
       else if (a == "--exploratory-copro-uart-pace")o.exploratoryCoproUartPace=true;
+      else if (a == "--exploratory-copro-realtime")o.exploratoryCoproRealtime=true;
       else if (a == "--exploratory-copro-mips-irq")o.exploratoryCoproMipsIrq=std::stoi(value(i),nullptr,0);
       else if (a == "--exploratory-copro-dump-start")o.exploratoryCoproDumpStart=value(i);
       else if (a == "--exploratory-copro-zero-unknown-reads")o.exploratoryCoproZeroUnknown=true;
@@ -545,8 +546,9 @@ static int appMain(const std::vector<std::string> &args) {
                "--gop-history-interval-log2 N: DIAGNOSTIC: with --gop-frame-history compose the preview every 2^N dispatches (default 14; larger = much faster, coarser timeline)\n"
                "--exploratory-mvop-plane: EXPLORATORY preview only: show the MVOP-programmed framebuffer (packed YUV 4:2:2 assumed) behind the GOP layers\n"
                "--diagnostic-riu-zero-unknown-reads: LABELLED HYPOTHESIS, DIAGNOSTIC ONLY: any never-defined MIPS-visible register reads as 0 (addresses listed in the summary); invalidates strict evidence\n"
+               "--exploratory-copro-realtime: EXPLORATORY after boot the host skips the coprocessor idle loop without servicing its tick interrupt and runs busy code at 1/16 rate, so its millisecond clock stalls; with this the idle loop still takes its ticks and busy code runs 1:1 (needed for USB photo decodes: the media player cancels a job when the 300 ms heartbeat stops)\n"
                "--exploratory-copro-uart-pace: EXPLORATORY coprocessor UART reports busy for one character time after each byte (hypothesis: UART clocked like the core); without it prints take no time and the image decoder's shared-memory version retry loop gives up early\n"
-               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline 4:2:0, scale 1/1 and 1/2); unsupported configurations stop it\n"
+               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline Y sampling 1x1/2x1/1x2/2x2, scale 1/1..1/8); unsupported configurations stop it\n"
                "--exploratory-copro-zero-unknown-reads: LABELLED HYPOTHESIS, unknown coprocessor registers read as 0\n"
                "--candidate-copro-riu: connect the original multimedia CPU to board RIU models with invalid-bit tracking; no blanket-zero reads\n"
                "--diagnostic-copro-boundary-stop: debugger halt when original multimedia code reaches an unresolved hardware boundary\n"

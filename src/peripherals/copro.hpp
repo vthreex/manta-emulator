@@ -32,6 +32,7 @@ public:
   static constexpr uint32_t kIntcBase = 0x3290u, kIntcEnd = 0x3300u;
   uint8_t* ram = nullptr;
   size_t ramSize = 0;
+  bool realtime = false;   // EXPLORATORY --exploratory-copro-realtime (see slice())
   bool uartPace = false;   // EXPLORATORY --exploratory-copro-uart-pace: a THR write keeps LSR THRE/TEMT clear for one character time (see uartWrite)
   bool zeroUnknownReads = false;                                          // LABELLED HYPOTHESIS: unknown registers read as 0
   std::function<std::optional<uint32_t>()> geStatusRead;                    // GE command-queue status register (RIU+0x501C) as the shared GE model reports it; unset = plain latch/zero behaviour
@@ -167,7 +168,20 @@ public:
   }
   uint64_t instructions() const { return cpu_.instructions(); }
   uint32_t pc() const { return cpu_.pc(); }
-  void advanceTimer(uint32_t n) { if (started && !stopped) cpu_.advanceTimer(n); }
+  // One host service slice: the MIPS has run 0x4000 more instructions. Default (host speed policy, unchanged): after boot the idle loop
+  // (0x806bc..0x807fc, no mailbox interrupt) only has its timer advanced and busy code runs at 1/16 rate. While the idle loop is skipped no
+  // tick interrupt is serviced, so the coprocessor's millisecond clock stands still and its OS timeouts and 300 ms media heartbeat never fire.
+  // EXPLORATORY --exploratory-copro-realtime: the idle loop runs 0x400 instructions per slice (enough to take the tick interrupt) and the
+  // rest of the slice is added to the timer, and busy code runs 1:1 with the MIPS, so coprocessor time follows MIPS time.
+  void slice(bool postBoot) {
+    const uint32_t p = cpu_.pc();
+    const bool idle = postBoot && !irqLine2() && p >= 0x806bcu && p <= 0x807fcu;
+    if (realtime) { if (idle) { run(0x400); advanceTimer(0x4000 - 0x400); } else run(0x4000); return; }
+    if (idle) advanceTimer(0x4000); else run(postBoot ? 0x400 : 0x4000);
+  }
+  void advanceTimer(uint32_t n) { if (started && !stopped) { cpu_.advanceTimer(n); skippedCycles_ += n; } }
+  // Core clock as the coprocessor sees it: executed instructions plus cycles the host skipped (idle sleep, --exploratory-copro-throttle-time).
+  uint64_t clock() const { return cpu_.instructions() + skippedCycles_; }
   bool irqLine2() const { return irqLine2_; }
   uint64_t intcWrites() const { return intcWrites_; }
   std::pair<uint16_t,uint16_t> observedMaskWord(uint32_t off)const{
@@ -185,7 +199,7 @@ private:
   uint64_t ringPos_ = 0;
   uint32_t watchLast_ = 0;
   uint32_t dlab_ = 0, uartDivisor_ = 0;
-  uint64_t uartBusyUntil_ = 0;
+  uint64_t uartBusyUntil_ = 0, skippedCycles_ = 0;
   Or1kObservations observations_;
   bool inInstruction_=false;
   uint32_t lastReadMask_=0xffffffffu;
@@ -208,6 +222,7 @@ private:
   void stop(const std::string& why) {
     stopped = true;
     stopReason = why;
+    if (notes.size() < 256) notes.push_back("stopped at cp instr " + std::to_string(cpu_.instructions()) + ": " + why);   // kept when a later guest reset clears stopReason
     if (event) event("copro_stop", cpu_.pc(), 4, uint32_t(cpu_.instructions()), why);
   }
   [[noreturn]] void fail(const char* what, uint32_t a, unsigned n) {
@@ -279,7 +294,7 @@ private:
       std::memcpy(&v, ram + a, n);
       return v;
     }
-    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? (uartPace && cpu_.instructions() < uartBusyUntil_ ? 0x00u : 0x60u) : (a & 7) == 2 ? 0x01u : 0u;
+    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? (uartPace && clock() < uartBusyUntil_ ? 0x00u : 0x60u) : (a & 7) == 2 ? 0x01u : 0u;
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow, v = 0;
       if (jpdEnabled && jpd.owns(off, n)) { v = jpd.read(off, n); ioNote(a, false, v); return v; }
@@ -391,7 +406,7 @@ private:
         // HYPOTHESIS (--exploratory-copro-uart-pace): the UART is clocked like the core (one instruction per clock), so a 10-bit character
         // takes 16 x divisor x 10 instructions. Without it, prints finish instantly and the decoder's printing retry loops (e.g. the 16-try
         // shared-memory version check at 0x73b0) end before the MIPS has published what they wait for.
-        if (uartPace) uartBusyUntil_ = cpu_.instructions() + 160ull * (uartDivisor_ ? uartDivisor_ : 1u);
+        if (uartPace) uartBusyUntil_ = clock() + 160ull * (uartDivisor_ ? uartDivisor_ : 1u);
       }
       return;
     }
