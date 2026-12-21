@@ -15,6 +15,7 @@
 #include "cpu/engine.hpp"
 #include "peripherals/riu.hpp"
 #include "peripherals/copro.hpp"
+#include "peripherals/hvd.hpp"
 #include "peripherals/copro_media.hpp"
 #include "storage/flash.hpp"
 #include "board/unknown_observations.hpp"
@@ -268,6 +269,8 @@ class Msd309Machine {
   Options options_;
   VirtualTime virtualTime_;
   Copro copro_;
+  mutable uint64_t movieShown_ = 0;
+  Hvd coproHvd_;                         // EXPLORATORY --exploratory-copro-media: H.264 decoder of the movie player
   CoproMedia coproMedia_;                // EXPLORATORY --exploratory-copro-media
   void startCopro(uint32_t riuAddress);
   void attachCopro();

@@ -19,7 +19,7 @@ endif()
 set(CORE_SOURCES
   src/main.cpp src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp src/peripherals/riu.cpp
   src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp src/snapshot/snapshot.cpp src/profile/sampler.cpp
-  src/ui/frontend_host.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp
+  src/ui/frontend_host.cpp src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp
   src/cpu/third_party/emu8051/core.c src/cpu/third_party/emu8051/opcodes.c src/cpu/third_party/emu8051/disasm.c
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp native/runtime/page_osk.cpp native/runtime/page_net.cpp
   native/runtime/page_browser.cpp native/runtime/http.cpp native/runtime/html_text.cpp native/linux/uclite.cpp native/web/native_window_web.cpp)
@@ -35,6 +35,11 @@ add_library(mpeg2 STATIC ${MPEG2_SOURCES})
 target_include_directories(mpeg2 PRIVATE "${REPO}/third_party/libmpeg2")
 target_compile_options(mpeg2 PRIVATE -O2 -w)
 set_target_properties(mpeg2 PROPERTIES C_STANDARD 11 C_EXTENSIONS ON POSITION_INDEPENDENT_CODE ON)
+include("${REPO}/third_party/openh264/sources.cmake")
+add_library(openh264 STATIC ${OPENH264_SOURCES})
+target_include_directories(openh264 PRIVATE ${OPENH264_INCLUDES})
+target_compile_options(openh264 PRIVATE -O2 -w)
+set_target_properties(openh264 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(ANDROID)
   add_library(manta SHARED ${CORE_SOURCES} ${GEN_SOURCES} manta_jni.cpp)
@@ -47,14 +52,14 @@ else()
   target_include_directories(manta_run PRIVATE "${REPO}/src" "${REPO}/native/runtime" "${UC_DIR}/unicorn-2.1.4-manta/include")
   target_compile_definitions(manta_run PRIVATE MANTA_NATIVE_RUNNER MANTA_WEB MANTA_ANDROID)
   target_compile_options(manta_run PRIVATE -O2 -w -fexceptions -frtti)
-  target_link_libraries(manta_run mpeg2 pthread)
+  target_link_libraries(manta_run mpeg2 openh264 pthread)
 endif()
 set_target_properties(manta PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_include_directories(manta PRIVATE "${REPO}/src" "${REPO}/native/runtime" "${UC_DIR}/unicorn-2.1.4-manta/include")
 # MANTA_WEB = the step-driven embedding (no window, the host drives manta_step); same code path as the browser build
 target_compile_definitions(manta PRIVATE MANTA_NATIVE_RUNNER MANTA_WEB MANTA_ANDROID)
 target_compile_options(manta PRIVATE -O2 -w -fexceptions -frtti)
-target_link_libraries(manta mpeg2)
+target_link_libraries(manta mpeg2 openh264)
 if(ANDROID)
   target_link_libraries(manta android log jnigraphics)
   target_link_options(manta PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)

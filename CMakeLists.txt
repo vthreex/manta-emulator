@@ -26,8 +26,17 @@ target_sources(manta_core PRIVATE src/cpu/vd_mcu.cpp)
 add_library(manta_mpeg2 STATIC third_party/libmpeg2/alloc.c third_party/libmpeg2/cpu_accel.c third_party/libmpeg2/cpu_state.c third_party/libmpeg2/decode.c
  third_party/libmpeg2/header.c third_party/libmpeg2/idct.c third_party/libmpeg2/motion_comp.c third_party/libmpeg2/slice.c)
 target_include_directories(manta_mpeg2 PRIVATE third_party/libmpeg2)
-target_sources(manta_core PRIVATE src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp)   # EXPLORATORY MVD video / MAD audio / source sound output models
-target_link_libraries(manta_core PUBLIC manta_mpeg2)
+# EXPLORATORY HVD output model: OpenH264 decoder (BSD-2-Clause, third_party/openh264, portable C++ only)
+include(third_party/openh264/sources.cmake)
+find_package(Threads REQUIRED)
+add_library(manta_openh264 STATIC ${OPENH264_SOURCES})
+target_include_directories(manta_openh264 PRIVATE ${OPENH264_INCLUDES})
+if(NOT MSVC)
+ target_compile_options(manta_openh264 PRIVATE -w)
+endif()
+target_link_libraries(manta_openh264 PUBLIC Threads::Threads)
+target_sources(manta_core PRIVATE src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp)   # EXPLORATORY MVD video / MAD audio / source sound output models
+target_link_libraries(manta_core PUBLIC manta_mpeg2 manta_openh264)
 target_link_libraries(manta_core PUBLIC manta_emu8051)
 target_include_directories(manta_core PUBLIC src "${UNICORN_INCLUDE}")
 target_link_libraries(manta_core PUBLIC "${UNICORN_LIBRARY}")
@@ -78,7 +87,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
   src/main.cpp src/ui/frontend_host.cpp
   src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp
   src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp
-  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp src/audio/audio_out.cpp
+  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp src/audio/audio_out.cpp
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp
   native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp
   native/runtime/http.cpp native/runtime/html_text.cpp
@@ -87,7 +96,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
  target_include_directories(manta_native_linux PRIVATE src native/runtime "${UNICORN_INCLUDE}")
  target_compile_definitions(manta_native_linux PRIVATE MANTA_NATIVE_RUNNER)
  target_compile_options(manta_native_linux PRIVATE -w)
- target_link_libraries(manta_native_linux PRIVATE manta_mpeg2 manta_emu8051 ${CMAKE_DL_LIBS})
+ target_link_libraries(manta_native_linux PRIVATE manta_mpeg2 manta_openh264 manta_emu8051 ${CMAKE_DL_LIBS})
 endif()
 if(X11_FOUND AND NOT WIN32)
  # X11 presenter: Xlib only; the headers are used directly (no imported X11::X11 target needed).

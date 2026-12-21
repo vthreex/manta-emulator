@@ -818,6 +818,9 @@ void Msd309Machine::attachCopro() {
   if (options_.exploratoryCoproMedia) {
     coproMedia_.ram = dramBacking_.data(); coproMedia_.ramSize = ramSize;
     coproMedia_.ramWritten = [this](uint32_t a, size_t n) { preservedBits_.overwriteKnownMemory(a, n); unknownObservations_.overwriteKnownMemory(a, n); };
+    coproHvd_.ram = coproMedia_.ram; coproHvd_.ramSize = ramSize; coproHvd_.ramWritten = coproMedia_.ramWritten;
+    coproHvd_.now = [this] { return virtualTime_.cycles(dispatches_); };
+    coproHvd_.note = [this](const std::string& m) { coproMedia_.note(m); };
     copro_.mediaRead = [this](uint32_t off, unsigned n, uint32_t& v) { return coproMediaRead(off, n, v); };
     copro_.mediaWrite = [this](uint32_t off, unsigned n, uint32_t v) { return coproMediaWrite(off, n, v); };
   }
@@ -866,6 +869,7 @@ void Msd309Machine::attachCopro() {
 // TSP firmware from DRAM and starts the TSP CPU again. Those accesses go to the existing TSP model.
 bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
   if (coproMedia_.owns(off, n)) { v = coproMedia_.read(off, n); return true; }
+  if (Hvd::owns(off, n)) { v = coproHvd_.read(off, n); return true; }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
     const uint32_t full = n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1;
@@ -878,6 +882,7 @@ bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
 }
 bool Msd309Machine::coproMediaWrite(uint32_t off, unsigned n, uint32_t v) {
   if (coproMedia_.owns(off, n)) { coproMedia_.write(off, n, v); return true; }
+  if (Hvd::owns(off, n)) { coproHvd_.write(off, n, v); return true; }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
     riu_.write(0x1f200000u + off, n, v, copro_.pc(), n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1, virtualTime_.cycles(dispatches_));
@@ -1122,6 +1127,7 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
     const uint32_t cpc = m.copro_.pc();
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
+    m.coproHvd_.tick();
   }
   if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
   if(!m.options_.historyPcs.empty() && a>=0x80000000u && a<0x81000000u)
@@ -1582,7 +1588,7 @@ void Msd309Machine::codeHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
   else if (uint32_t(a) <= m.prevPc_ && !m.options_.noLoopSkip) m.loopSkipVisit(uint32_t(a));   // backward transfer: possible busy-wait loop head
   m.prevPc_ = uint32_t(a);
   ++m.dispatches_;
-  if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) m.copro_.run(0x4000);
+  if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) { m.copro_.run(0x4000); m.coproHvd_.tick(); }
   if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_)) m.serviceVirtualRemote();
   if (m.options_.previewStore && (m.dispatches_ & m.options_.previewMask) == 0 && m.previewDue()) m.publishPreviewLive();
   else if (!m.options_.gopFrameHistory.empty() && (m.dispatches_ & ((uint64_t(1) << m.options_.gopHistoryLog2) - 1)) == 0) m.publishPreview();
@@ -1665,6 +1671,7 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
     const uint32_t cpc = m.copro_.pc();
     if (postBoot && !m.copro_.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu) m.copro_.advanceTimer(0x4000);
     else m.copro_.run(postBoot ? 0x400 : 0x4000);
+    m.coproHvd_.tick();
   }
   if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) m.serviceVirtualRemote();
 }
@@ -3349,7 +3356,8 @@ void Msd309Machine::publishPreviewLive() const {
       }
     }
     mix(riu_.geBlendCopies); mix(riu_.geI2Glyphs); mix(riu_.geUniformStretches);
-    if (riu_.hdmiTiming().on || riu_.ypbprTiming.on || riu_.vgaTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0 || riu_.lineSignalNow() || options_.exploratoryMvopPlane) {   // EXPLORATORY input/MVOP picture: signal, picture and the firmware registers that place it
+    if (riu_.hdmiTiming().on || riu_.ypbprTiming.on || riu_.vgaTiming.on || riu_.atvLockedStation() >= 0 || riu_.dtvLockedMux() >= 0 || riu_.lineSignalNow() || options_.exploratoryMvopPlane || coproHvd_.hasPicture()) {
+      mix(coproHvd_.serial());   // EXPLORATORY input/MVOP picture: signal, picture and the firmware registers that place it
       { const auto l = riu_.lineSignalInput(); mix(0x11e0 + uint64_t(l)); if (l != Riu::LineInput::None) mix(std::hash<std::string>{}(riu_.lineSignals[size_t(l)].picture)); }
       { double off = 0; int st = riu_.atvLockedStation(&off); mix(uint64_t(st + 1)); if (st >= 0) { mix(std::hash<std::string>{}(riu_.atvStations[size_t(st)].picture)); mix(uint64_t(int64_t(off * 1000)));
         mix(dispatches_ >> 22); } }   // the interference changes from frame to frame
@@ -3397,7 +3405,8 @@ void Msd309Machine::publishPreview() const {
   if(riu_.geBlendCopies)frame.label+=" | EXPLORATORY GE blend-copy model in use (not Titania4 behavior)";
   if(riu_.geI2Glyphs)frame.label+=" | EXPLORATORY GE I2-glyph model in use (not Titania4 behavior)";
   if(riu_.geUniformStretches)frame.label+=" | EXPLORATORY GE uniform-stretch model in use (alpha semantics are a hypothesis, not Titania4 behavior)";
-  if(options_.exploratoryMvopPlane){
+  const bool movieOn=coproHvd_.hasPicture();   // EXPLORATORY --exploratory-copro-media: the MVOP input is a decoder, not a frame buffer
+  if(options_.exploratoryMvopPlane && !movieOn){
     // EXPLORATORY, NOT verified: the original MVOP HAL (writes from 80545xxx) programs RIU 0x1F202884/88 = frame base / 8 (the guest's YUV framebuffer),
     // 0x1F202894 = width, 0x1F202898 = height. Uses SC bank 0x10 reg 0x19 (mute) and regs 0x08..0x0B (display window relative to 0x04..0x07).
     auto rd16=[&](uint32_t a,uint32_t& v){uint8_t lo=0,hi=0;if(!riu_.coproPeekByte(a,lo))return false;if(!riu_.coproPeekByte(a+1,hi))hi=0;v=lo|(uint32_t(hi)<<8);return true;};   // ASSUMPTION: a never-written high byte reads 0 (the guest writes only the low byte of the base-high register)
@@ -3510,7 +3519,7 @@ void Msd309Machine::publishPreview() const {
   }
   const Riu::InputTiming* extSig=riu_.externalInputTiming();   // HDMI, or YPbPr/VGA while the firmware selects that connector
   const Riu::LineInput lineIn=extSig?Riu::LineInput::None:riu_.lineSignalInput();
-  if(extSig || riu_.atvLockedStation()>=0 || riu_.dtvLockedMux()>=0 || lineIn!=Riu::LineInput::None){
+  if(movieOn || extSig || riu_.atvLockedStation()>=0 || riu_.dtvLockedMux()>=0 || lineIn!=Riu::LineInput::None){
     // the picture covers the whole panel, also when no OSD window is enabled: grow the frame to the OSD canvas (1360x768, the ZUI's coordinate space)
     constexpr uint32_t CW=1360,CH=768;
     if(frame.width<CW||frame.height<CH){
@@ -3527,11 +3536,13 @@ void Msd309Machine::publishPreview() const {
     // ATV (docs/atv-tuner-model.md): the picture of the station the tuner is locked to, through the same scaler/colour path; interference below.
     // Line inputs (docs/line-input-model.md): the picture of the source plugged into the connector the firmware selected, through the same path.
     const std::string& hdmiPicture=(extSig==&riu_.hdmi2Timing)?options_.exploratoryHdmi2Picture:options_.exploratoryInputPicture;   // HDMI2 has its own picture (hdmi-input-model.md "HDMI2")
-    const bool line=lineIn!=Riu::LineInput::None;
-    double atvOff=0; const int atvSt=(extSig||line)?-1:riu_.atvLockedStation(&atvOff);
-    const int dtvMx=(extSig||line||atvSt>=0)?-1:riu_.dtvLockedMux();
+    const bool line=!movieOn && lineIn!=Riu::LineInput::None;
+    double atvOff=0; const int atvSt=(movieOn||extSig||line)?-1:riu_.atvLockedStation(&atvOff);
+    const int dtvMx=(movieOn||extSig||line||atvSt>=0)?-1:riu_.dtvLockedMux();
     const std::string wantPicture = line ? riu_.lineSignals[size_t(lineIn)].picture : atvSt>=0 ? riu_.atvStations[size_t(atvSt)].picture : (dtvMx>=0 && !options_.exploratoryInputPicture.empty()) ? options_.exploratoryInputPicture : dtvMx>=0 ? riu_.dtvMuxes[size_t(dtvMx)].picture : hdmiPicture;
-    if(dtvMx>=0 && dtvVideo_ && options_.exploratoryInputPicture.empty()){   // DTV: MVD decoded video unless user selected an explicit DTV picture
+    if(movieOn){   // USB movie: the picture the player's decoder shows now
+      if(loadedPicture_!="movie" || movieShown_!=coproHvd_.serial()){ inputPicture_=toBgra(coproHvd_.picture()); movieShown_=coproHvd_.serial(); loadedPicture_="movie"; }
+    }else if(dtvMx>=0 && dtvVideo_ && options_.exploratoryInputPicture.empty()){   // DTV: MVD decoded video unless user selected an explicit DTV picture
       dtvVideo_->advance(virtualTime_.cycles(dispatches_));
       if(dtvVideo_->hasPicture()){ if(dtvVideoShown_!=dtvVideo_->serial()){ inputPicture_=dtvVideo_->picture(); dtvVideoShown_=dtvVideo_->serial(); } }
       else if(loadedPicture_!="black"){ inputPicture_.width=720; inputPicture_.height=576; inputPicture_.bgra.assign(size_t(720)*576,0xff000000u); dtvVideoShown_=0; }
@@ -3554,13 +3565,13 @@ void Msd309Machine::publishPreview() const {
       const double panelW=*phe-*phs+1,panelH=*pve-*pvs+1;
       int x0=0,x1=int(panelW)-1,y0=0,y1=int(panelH)-1;
       if(dhs&&dhe&&dvs&&dve&&*dhe>*dhs&&*dve>*dvs){x0=int(*dhs)-int(*phs);x1=int(*dhe)-int(*phs);y0=int(*dvs)-int(*pvs);y1=int(*dve)-int(*pvs);}
-      static const Riu::InputTiming noSignal{}; const auto& t=extSig?*extSig:noSignal; const double inW=t.hend>t.hstart?t.hend-t.hstart+1:inputPicture_.width, inH=t.vend>t.vstart?t.vend-t.vstart+1:inputPicture_.height;
+      static const Riu::InputTiming noSignal{}; const auto& t=extSig && !movieOn?*extSig:noSignal; const double inW=t.hend>t.hstart?t.hend-t.hstart+1:inputPicture_.width, inH=t.vend>t.vstart?t.vend-t.vstart+1:inputPicture_.height;
       double cx=0,cy=0,cw=inW,ch=inH;
       // YPbPr/VGA (EXPLORATORY): the analog capture window is counted in ADC samples, samples per line = ADC PLL divider (1F204C00) + 3; one picture
       // pixel = samples / mode H total ADC samples (2 for 576p component, 1 for the HD modes tested). ASSUMPTION: same H origin as the HDMI window.
       double sx=1;
-      if(extSig && extSig!=&riu_.inputTiming && extSig!=&riu_.hdmi2Timing && extSig->htotal) if(auto spl=riu_.adcSamplesPerLine()) if(*spl>extSig->htotal/2) sx=double(*spl)/extSig->htotal;
-      if(atvSt<0 && dtvMx<0 && !line && cvs&&chs&&cvz&&chz&&*chz&&*cvz){cx=double(*chs)/sx-t.hstart;cy=double(*cvs)-t.vstart;cw=*chz/sx;ch=*cvz;}
+      if(!movieOn && extSig && extSig!=&riu_.inputTiming && extSig!=&riu_.hdmi2Timing && extSig->htotal) if(auto spl=riu_.adcSamplesPerLine()) if(*spl>extSig->htotal/2) sx=double(*spl)/extSig->htotal;
+      if(!movieOn && atvSt<0 && dtvMx<0 && !line && cvs&&chs&&cvz&&chz&&*chz&&*cvz){cx=double(*chs)/sx-t.hstart;cy=double(*cvs)-t.vstart;cw=*chz/sx;ch=*cvz;}
       // Colour pipeline (EXPLORATORY): the source sends RGB; the scaler input converts it to YCbCr (ASSUMPTION: BT.601 full range, Cb/Cr centred at 128);
       // the VOP colour matrix the ORIGINAL firmware programs (bank 0x10 regs 0x26..0x2E, rows R/G/B x columns Cr/Y/Cb, 13-bit sign-magnitude s2.10;
       // enable = reg 0x2F bit0, ASSUMPTION) converts back to RGB. The firmware folds contrast/colour/tint into this matrix (contrast +6 scales every
@@ -3573,7 +3584,7 @@ void Msd309Machine::publishPreview() const {
       uint64_t key=1469598103934665603ull; auto mixk=[&](uint64_t v){key=(key^v)*1099511628211ull;};
       std::array<double,3> bo{};
       for(unsigned i=0;i<3;++i){ auto v=w16(0x0f,0x36+i,0x07ff); bo[i]=v?(double(*v)-1024.0)/4.0:0.0; }
-      mixk(csc); for(double c:m)mixk(uint64_t(int64_t(c*4096))); for(double c:bo)mixk(uint64_t(int64_t(c*16))); mixk(inputPicture_.width); mixk(inputPicture_.height); mixk(std::hash<std::string>{}(wantPicture)); mixk(dtvVideoShown_);
+      mixk(csc); for(double c:m)mixk(uint64_t(int64_t(c*4096))); for(double c:bo)mixk(uint64_t(int64_t(c*16))); mixk(inputPicture_.width); mixk(inputPicture_.height); mixk(std::hash<std::string>{}(wantPicture)); mixk(dtvVideoShown_); mixk(movieShown_);
       if(processedKey_!=key || processedPicture_.size()!=inputPicture_.bgra.size()){
         processedKey_=key; processedPicture_.resize(inputPicture_.bgra.size());
         auto cl=[](double v){return uint32_t(v<0?0:v>255?255:v+0.5);};
@@ -3628,7 +3639,9 @@ void Msd309Machine::publishPreview() const {
             const double sn=rnd()*255, k=amt*amt; auto ch=[&](int sh){return uint32_t(std::clamp(((q>>sh)&255)*(1-k)+sn*k,0.0,255.0));};
             p=0xff000000u|ch(16)<<16|ch(8)<<8|ch(0); } }
         frame.label+=" | EXPLORATORY ATV station "+std::to_string(riu_.atvStations[size_t(atvSt)].mhz)+" MHz (tuned by the firmware's PLL frame; interference = model)";
-      } else if(line)
+      } else if(movieOn)
+        frame.label+=" | EXPLORATORY USB MOVIE: decoded by the host H.264 decoder behind the player's own driver, in the firmware's display window";
+      else if(line)
         frame.label+=std::string(" | EXPLORATORY LINE INPUT ")+Riu::lineInputName(lineIn)+" (plugged by the user; connector selected by the firmware's own mux writes); picture, NOT decoded video";
       else
       frame.label+=" | EXPLORATORY INPUT PICTURE (generated HDMI/DVI signal) in the firmware's display window; NOT decoded video";
@@ -4065,7 +4078,16 @@ std::string Msd309Machine::summary() const {
     s<<"], \"seq\": ["; for(size_t i=0;i<copro_.seq.size();++i){auto& e=copro_.seq[i];s<<(i?",":"")<<"["<<e[0]<<","<<e[1]<<","<<e[2]<<","<<e[3]<<"]";}
     s<<"], \"captured_writes\": ["; for(size_t i=0;i<copro_.captured.size();++i)s<<(i?",":"")<<copro_.captured[i];
     s<<"], \"io_log\": ["; {bool f=true; for(auto& kv:copro_.ioLog){s<<(f?"":", ")<<"[\""<<hex(kv.first)<<"\", "<<kv.second.reads<<", "<<kv.second.writes<<", \""<<hex(kv.second.last)<<"\", \""<<hex(kv.second.firstPc)<<"\"]"; f=false;}}
-    s<<"], \"pc_watch_log\": [";
+    s<<"]";
+    if(options_.exploratoryCoproMedia){
+      const auto& h=coproHvd_;
+      s<<", \"media\": {\"bdma_copies\": "<<coproMedia_.bdmaCopies<<", \"bdma_bytes\": "<<coproMedia_.bdmaBytes<<", \"bdma_searches\": "<<coproMedia_.bdmaSearches<<", \"bdma_matches\": "<<coproMedia_.bdmaMatches
+       <<", \"hvd\": {\"starts\": "<<h.starts<<", \"packets\": "<<h.packets<<", \"packet_bytes\": "<<h.packetBytes<<", \"bad_packets\": "<<h.badPackets<<", \"pictures_decoded\": "<<h.decoded
+       <<", \"pictures_shown\": "<<h.shown<<", \"pictures_dropped\": "<<h.dropped<<", \"flushes\": "<<h.flushes<<"}, \"log\": [";
+      for(size_t i=0;i<coproMedia_.log.size();++i)s<<(i?", ":"")<<"\""<<jsonText(coproMedia_.log[i])<<"\"";
+      s<<"]}";
+    }
+    s<<", \"pc_watch_log\": [";
     for(size_t i=0;i<copro_.pcWatchLog.size();++i)s<<(i?", ":"")<<'"'<<copro_.pcWatchLog[i]<<'"';
     s<<"], \"mail_log\": [";
     for(size_t i=0;i<copro_.mailLog.size();++i)s<<(i?", ":"")<<"\""<<jsonText(copro_.mailLog[i])<<"\"";
