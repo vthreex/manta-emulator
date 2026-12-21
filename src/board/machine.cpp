@@ -817,12 +817,8 @@ void Msd309Machine::attachCopro() {
   };
   if (options_.exploratoryCoproMedia) {
     riu_.tspFileInPacket = [this](std::span<const uint8_t> ts) { onMoviePacket(ts); };
-    // ASSUMPTION: the file input waits for the decoders, as their buffer thresholds suggest (MVD commands 0x16/0x17). The audio buffer size is not
-    // known; 128 KB is a guess that only sets how far the file is read ahead.
-    riu_.tspFileInRoom = [this] {
-      const size_t block = riu_.tspFileIn.size / 188;
-      return !mvdCopro_.active || (mvdCopro_.video.room() > block && (!dtvAudio_ || !movieAudio_ || dtvAudio_->queued() * 184 < 0x20000));
-    };
+    // ASSUMPTION: the file input waits while the video bitstream buffer is full. The player normally stops earlier, on the buffer level it reads.
+    riu_.tspFileInRoom = [this] { return !mvdCopro_.active || mvdCopro_.video.room() > riu_.tspFileIn.queue.front().size / 188; };
     if (dramBacking_.size() > 0x08000000) { mvdCopro_.bank = dramBacking_.data() + 0x08000000; mvdCopro_.bankSize = dramBacking_.size() - 0x08000000; }
     mvdCopro_.now = [this] { return virtualTime_.cycles(dispatches_); };
     mvdCopro_.clockMoved = [this] { if (dtvAudio_) dtvAudio_->restartClock(); };
@@ -3029,7 +3025,7 @@ uint64_t Msd309Machine::movieSerial() const {
 InputPicture Msd309Machine::moviePicture() const { return mvdCopro_.video.picture(); }
 void Msd309Machine::movieTick() {
   mvdCopro_.tick();
-  riu_.tspFileInService();
+  riu_.tspFileInService(virtualTime_.cycles(dispatches_));
   if (dtvAudio_ && movieAudio_ && mvdCopro_.running()) dtvAudio_->advance(virtualTime_.cycles(dispatches_));   // the sound runs while the picture does
 }
 void Msd309Machine::onDtvPacket(std::span<const uint8_t> ts) {
@@ -4065,7 +4061,7 @@ std::string Msd309Machine::summary() const {
   if(options_.exploratoryBdmaCrcMiu)s<<",\n  \"exploratory_bdma_crc_miu\": true";
   if(options_.exploratoryCoproMedia){
     const auto& f=riu_.tspFileIn;
-    s<<",\n  \"exploratory_tsp_file_in\": {\"hardware_verified\": false, \"blocks\": "<<f.blocks<<", \"bytes\": "<<f.bytes<<", \"packets\": "<<f.packets<<", \"sync_losses\": "<<f.resyncs<<", \"skipped_bytes\": "<<f.skipped
+    s<<",\n  \"exploratory_tsp_file_in\": {\"hardware_verified\": false, \"blocks\": "<<f.blocks<<", \"bytes\": "<<f.bytes<<", \"packets\": "<<f.packets<<", \"refused_blocks\": "<<f.refused<<", \"sync_losses\": "<<f.resyncs<<", \"skipped_bytes\": "<<f.skipped
      <<", \"bdma_searches\": "<<coproMedia_.bdmaSearches<<", \"bdma_matches\": "<<coproMedia_.bdmaMatches<<", \"bdma_copies\": "<<coproMedia_.bdmaCopies<<"}";
     s<<",\n  \"exploratory_mvd_commands\": {\"hardware_verified\": false, \"count\": "<<mvdCopro_.commands<<", \"pictures\": "<<mvdCopro_.video.pictures()<<", \"errors\": "<<mvdCopro_.video.errors()<<", \"queued\": "<<mvdCopro_.video.queued()<<", \"dropped\": "<<mvdCopro_.video.droppedPackets()<<", \"pts\": "<<mvdCopro_.video.shownPts()<<", \"log\": [";
     for(size_t i=0;i<mvdCopro_.log.size();++i)s<<(i?", ":"")<<"\""<<mvdCopro_.log[i]<<"\"";

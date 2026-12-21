@@ -989,8 +989,8 @@ public:
   // EXPLORATORY TSP PVR record engine (--exploratory-tsp-pvr, "str2mi"): see Riu::pvrRecord. Not in snapshots: the write address restarts at the
   // ping-pong head on the next enable/flush, so a snapshot taken mid-recording resumes with a jump the firmware's own reader sees as a wrap.
   std::function<void(std::span<const uint8_t>)> tspFileInPacket;   // EXPLORATORY file input (set by --exploratory-copro-media): receives each 188-byte packet
-  std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take another block (unset: always)
-  void tspFileInService();
+  std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take the next block (unset: always)
+  void tspFileInService(uint64_t cycles);
   TspFileIn tspFileIn;
   bool exploratoryTspPvr=false;
   bool pvrActive_=false,pvrRestart_=false;

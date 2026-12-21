@@ -78,6 +78,7 @@ struct NativeAccess {
     return true;
   }
   void serviceRemote() { m.serviceVirtualRemote(); }
+  bool movieActive() const { return m.mvdCopro_.active; }
   void movieTick() { if (m.mvdCopro_.active) m.movieTick(); }   // EXPLORATORY --exploratory-copro-media
   void preview() { m.publishPreviewLive(); }
   bool previewDue() { return m.previewDue(); }
@@ -238,7 +239,9 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
       } else if (postBoot) {
         // Post-boot (e.g. ATV/DTV): run OpenRISC at 1/16 MIPS rate (1024 insns per 16384 MIPS insns) so it stays responsive
         // to mailbox/TSP interrupts without dragging native MIPS speed from ~330 M/s down to ~7 M/s!
-        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x400);
+        // A playing movie needs more: the player feeds its decoder in busy-wait loops.
+        const uint64_t slice = a.movieActive() ? 0x2000 : 0x400;
+        for (uint64_t i = 0; i < blocks; ++i) cp.run(slice);
       } else {
         for (uint64_t i = 0; i < blocks; ++i) cp.run(0x4000);
       }
