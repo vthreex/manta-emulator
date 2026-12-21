@@ -4,7 +4,7 @@
 // labelled `zeroUnknownReads` hypothesis is on, in which case unknown reads return 0 and are listed in the summary.
 //
 // Modelled, with the evidence for each in docs/multimedia-copro-or1k.md:
-//  * DRAM: CP physical address == MIPS physical address (low 128 MiB), shared with the MIPS engine.
+//  * DRAM: CP physical address == MIPS physical address (MIU0 at 0, MIU1 at 0x08000000), shared with the MIPS engine.
 //  * 16550-style UART at 0x90000000 (THR text captured; LSR reports ready).
 //  * RIU window at 0xA0200000+off == MIPS RIU 0x1F200000+off. The mailbox bytes 0x6700..0x677F are the SAME storage the MIPS firmware uses.
 //  * Interrupt controller words 0x3290..0x32FF: mask words are plain storage (a cleared bit enables, as the firmware's own unmask code does);
@@ -44,6 +44,10 @@ public:
   std::function<uint32_t(uint32_t,unsigned)> peripheralKnown;
   std::function<void(uint32_t,unsigned,uint32_t)> peripheralWrite;
   std::function<void(uint32_t,unsigned,uint32_t,uint32_t)> peripheralWriteKnown;
+  // EXPLORATORY --exploratory-copro-media: register blocks the original movie player on the coprocessor drives, answered by the board's
+  // existing models (TSP) or by a media model. Return false = not owned, fall through to the default behaviour.
+  std::function<bool(uint32_t,unsigned,uint32_t&)> mediaRead;
+  std::function<bool(uint32_t,unsigned,uint32_t)> mediaWrite;
   bool deferIdentityCache=false;
   std::function<uint32_t(uint32_t,unsigned)> identityObservation;
   std::function<bool(uint32_t,unsigned)> ramKnown;
@@ -259,13 +263,13 @@ private:
     irqLine2_ = level;
     cpu_.setLevel(2, level);
   }
-  // ASSUMPTION (labelled): 0x80000000..0x87FFFFFF is a cached alias of the same DRAM (KSEG0-style); the shared-memory structures the MIPS firmware
+  // ASSUMPTION (labelled): 0x80000000..0x8FFFFFFF is a cached alias of the same DRAM (KSEG0-style; MIU1 at 0x88000000); the shared-memory structures the MIPS firmware
   // publishes (e.g. the ImageDecoder version block at 0x808AC0F0) are addressed that way by the coprocessor firmware.
   // ASSUMPTION (labelled, Blaupunkt OKbin 2026-12-05): the RIU register base the MIPS side hands the coprocessor firmware is the MIPS KSEG1 view 0xBF200000
   // (MDrv_MMIO_GetBASE); the coprocessor uses it as is, so 0xBF200000.. must reach the same registers as its own 0xA0200000 window.
   static uint32_t unalias(uint32_t a) {
     if (a >= 0xBF200000u && a < 0xBF300000u) return a - 0xBF200000u + kWindow;
-    return (a >= 0x80000000u && a < 0x88000000u) ? a - 0x80000000u : a;
+    return (a >= 0x80000000u && a < 0x90000000u) ? a - 0x80000000u : a;
   }
   uint32_t busRead(uint32_t a, unsigned n) {
     a = unalias(a);
@@ -295,6 +299,7 @@ private:
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow, v = 0;
       if (jpdEnabled && jpd.owns(off, n)) { v = jpd.read(off, n); ioNote(a, false, v); return v; }
+      if (mediaRead && mediaRead(off, n, v)) { ioNote(a, false, v); return v; }
       if (off >= kMailBase && off + n <= kMailEnd) {
         lastReadMask_=0;lastReadOrigin_=0x1f200000u+off;
         for (unsigned i = 0; i < n; ++i) {
@@ -410,6 +415,7 @@ private:
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow;
       if (jpdEnabled && jpd.owns(off, n)) { ioNote(a, true, v); jpd.write(off, n, v); return; }
+      if (mediaWrite && mediaWrite(off, n, v)) { ioNote(a, true, v); return; }
       if (off >= kMailBase && off + n <= kMailEnd) {
         for (unsigned i = 0; i < n; ++i) if (mailWrite) mailWrite(0x1f200000u + off + i, uint8_t(v >> (8 * i)));
         if (off == 0x6720 && (v & 1) && onReply) onReply();

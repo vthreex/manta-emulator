@@ -190,6 +190,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--diagnostic-riu-zero-unknown-reads")o.exploratoryRiuZeroUnknown=true;
       else if (a == "--exploratory-copro-jpd")o.exploratoryCoproJpd=true;
       else if (a == "--exploratory-copro-jpd-dump")o.exploratoryCoproJpdDump=value(i);
+      else if (a == "--exploratory-copro-media")o.exploratoryCoproMedia=true;
       else if (a == "--exploratory-copro-uart-pace")o.exploratoryCoproUartPace=true;
       else if (a == "--exploratory-copro-mips-irq")o.exploratoryCoproMipsIrq=std::stoi(value(i),nullptr,0);
       else if (a == "--exploratory-copro-dump-start")o.exploratoryCoproDumpStart=value(i);
@@ -547,6 +548,7 @@ static int appMain(const std::vector<std::string> &args) {
                "--exploratory-mvop-plane: EXPLORATORY preview only: show the MVOP-programmed framebuffer (packed YUV 4:2:2 assumed) behind the GOP layers\n"
                "--diagnostic-riu-zero-unknown-reads: LABELLED HYPOTHESIS, DIAGNOSTIC ONLY: any never-defined MIPS-visible register reads as 0 (addresses listed in the summary); invalidates strict evidence\n"
                "--diagnostic-copro-watch-pc HEX,HEX: READ-ONLY; log the coprocessor registers each time one of these PCs executes (first 4000 hits, summary pc_watch_log)\n"
+               "--exploratory-copro-media: EXPLORATORY media path of the original movie player on the coprocessor: its TSP register accesses reach the board's TSP model and its H.264 decoder (HVD) is answered by a host-side model (docs/usb-movie.md)\n"
                "--exploratory-copro-uart-pace: EXPLORATORY coprocessor UART reports busy for one character time after each byte (hypothesis: UART clocked like the core); without it prints take no time and the image decoder's shared-memory version retry loop gives up early\n"
                "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline 4:2:0, scale 1/1 and 1/2); unsupported configurations stop it\n"
                "--exploratory-copro-zero-unknown-reads: LABELLED HYPOTHESIS, unknown coprocessor registers read as 0\n"
