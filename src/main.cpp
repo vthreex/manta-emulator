@@ -33,7 +33,7 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
     // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
     "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
-    "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
+    "--exploratory-copro-dump-start", "--diagnostic-copro-watch-pc", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
     // Side-core scheduling ratios: re-applied after the restore, exactly like --or1k-dispatch-divider.
@@ -153,6 +153,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-copro")o.exploratoryCopro=true;
       else if (a == "--exploratory-copro-seq"){o.exploratoryCoproSeqLo=uint32_t(std::stoul(value(i),nullptr,0));o.exploratoryCoproSeqHi=uint32_t(std::stoul(value(i),nullptr,0));}
       else if (a == "--exploratory-copro-capture")o.exploratoryCoproCapture=uint32_t(std::stoul(value(i),nullptr,0));
+      else if (a == "--diagnostic-copro-watch-pc"){std::stringstream l(value(i));for(std::string t;std::getline(l,t,',');)o.diagnosticCoproWatchPc.push_back(uint32_t(std::stoul(t,nullptr,16)));}
       else if (a == "--exploratory-copro-watch")o.exploratoryCoproWatch=uint32_t(std::stoul(value(i),nullptr,0));
       else if (a == "--exploratory-ge-yuv-stretch")o.exploratoryGeYuvStretch=true;
       else if (a == "--exploratory-bdma-crc-miu")o.exploratoryBdmaCrcMiu=true;
@@ -545,6 +546,7 @@ static int appMain(const std::vector<std::string> &args) {
                "--gop-history-interval-log2 N: DIAGNOSTIC: with --gop-frame-history compose the preview every 2^N dispatches (default 14; larger = much faster, coarser timeline)\n"
                "--exploratory-mvop-plane: EXPLORATORY preview only: show the MVOP-programmed framebuffer (packed YUV 4:2:2 assumed) behind the GOP layers\n"
                "--diagnostic-riu-zero-unknown-reads: LABELLED HYPOTHESIS, DIAGNOSTIC ONLY: any never-defined MIPS-visible register reads as 0 (addresses listed in the summary); invalidates strict evidence\n"
+               "--diagnostic-copro-watch-pc HEX,HEX: READ-ONLY; log the coprocessor registers each time one of these PCs executes (first 4000 hits, summary pc_watch_log)\n"
                "--exploratory-copro-uart-pace: EXPLORATORY coprocessor UART reports busy for one character time after each byte (hypothesis: UART clocked like the core); without it prints take no time and the image decoder's shared-memory version retry loop gives up early\n"
                "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline 4:2:0, scale 1/1 and 1/2); unsupported configurations stop it\n"
                "--exploratory-copro-zero-unknown-reads: LABELLED HYPOTHESIS, unknown coprocessor registers read as 0\n"

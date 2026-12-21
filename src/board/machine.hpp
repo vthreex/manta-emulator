@@ -103,6 +103,7 @@ struct Options {
   bool exploratoryCopro=false;          // EXPLORATORY: run the original resource-61 multimedia coprocessor image (OpenRISC, peripherals/copro.hpp) once the guest releases it
   uint32_t exploratoryCoproSeqLo=0, exploratoryCoproSeqHi=0;   // diagnostic: ordered coprocessor access sequence for this RIU-window range
   uint32_t exploratoryCoproCapture=0;    // diagnostic: capture the value sequence written by the coprocessor to this RIU-window address
+  std::vector<uint32_t> diagnosticCoproWatchPc;   // diagnostic, read-only: log coprocessor registers when these PCs execute
   uint32_t exploratoryCoproWatch=0;      // diagnostic: report writes to this coprocessor-DRAM word
   std::string exploratoryCoproDumpStart; // write DRAM and the mailbox bytes to FILE / FILE.mail when the coprocessor is released (offline harness input)
   bool exploratoryCoproUartPace=false;   // EXPLORATORY: coprocessor UART TX takes one character time (16 x divisor x 10 core instructions, hypothesis)

@@ -803,6 +803,7 @@ void Msd309Machine::attachCopro() {
   copro_.jpd.ramSize = ramSize;
   copro_.jpd.ramWritten = [this](uint32_t a, size_t n){ preservedBits_.overwriteKnownMemory(a, n); unknownObservations_.overwriteKnownMemory(a, n); };
   copro_.watchAddr = options_.exploratoryCoproWatch;
+  copro_.pcWatch = options_.diagnosticCoproWatchPc;
   if(options_.candidateGe)copro_.geStatusRead=[this]()->std::optional<uint32_t>{
     const auto previous=riu_.stopReason;riu_.stopReason.clear();
     try{
@@ -4030,6 +4031,8 @@ std::string Msd309Machine::summary() const {
     s<<"], \"seq\": ["; for(size_t i=0;i<copro_.seq.size();++i){auto& e=copro_.seq[i];s<<(i?",":"")<<"["<<e[0]<<","<<e[1]<<","<<e[2]<<","<<e[3]<<"]";}
     s<<"], \"captured_writes\": ["; for(size_t i=0;i<copro_.captured.size();++i)s<<(i?",":"")<<copro_.captured[i];
     s<<"], \"io_log\": ["; {bool f=true; for(auto& kv:copro_.ioLog){s<<(f?"":", ")<<"[\""<<hex(kv.first)<<"\", "<<kv.second.reads<<", "<<kv.second.writes<<", \""<<hex(kv.second.last)<<"\", \""<<hex(kv.second.firstPc)<<"\"]"; f=false;}}
+    s<<"], \"pc_watch_log\": [";
+    for(size_t i=0;i<copro_.pcWatchLog.size();++i)s<<(i?", ":"")<<'"'<<copro_.pcWatchLog[i]<<'"';
     s<<"], \"mail_log\": [";
     for(size_t i=0;i<copro_.mailLog.size();++i)s<<(i?", ":"")<<"\""<<jsonText(copro_.mailLog[i])<<"\"";
     s<<"], \"uart\": \""<<jsonText(copro_.uart)<<"\"";

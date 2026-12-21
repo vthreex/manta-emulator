@@ -73,13 +73,24 @@ public:
   uint32_t seqLo = 0, seqHi = 0;      // diagnostic: ordered access sequence (kind, address, value, pc) for peripheral addresses in [seqLo, seqHi), first 6000
   std::vector<std::array<uint32_t, 4>> seq;
   void seqNote(uint32_t a, bool write, uint32_t v) { if (seqHi && a >= seqLo && a < seqHi && seq.size() < 6000) seq.push_back({write ? 1u : 0u, a, v, cpu_.pc()}); }
+  std::vector<uint32_t> pcWatch;           // diagnostic (--diagnostic-copro-watch-pc): READ-ONLY, log r1..r8/r11/r13/r15 whenever one of these PCs executes
+  std::vector<std::string> pcWatchLog;     // first 4000 hits
+  void pcWatchHit(uint32_t pc) {
+    if (pcWatchLog.size() >= 4000) return;
+    for (uint32_t p : pcWatch) if (p == pc) {
+      std::string o = hex8(pc) + " @" + std::to_string(cpu_.instructions());
+      for (unsigned r : {1u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 13u, 15u}) o += " r" + std::to_string(r) + "=" + hex8(cpu_.reg(r));
+      pcWatchLog.push_back(std::move(o));
+      return;
+    }
+  }
   uint32_t watchAddr = 0;   // diagnostic only
-  std::vector<std::string> notes, mailLog;   // mailLog: every MIPS->CP fire and CP->MIPS reply (first 600)
-  void logMail(const std::string& m) { if (mailLog.size() < 600) mailLog.push_back(m); }
+  std::vector<std::string> notes, mailLog;   // mailLog: every MIPS->CP fire and CP->MIPS reply (first 6000)
+  void logMail(const std::string& m) { if (mailLog.size() < 6000) mailLog.push_back(m); }
   std::string mailDesc(uint32_t base) {
     std::string o;
     for (uint32_t k : {1u, 4u, 5u}) { uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += (k == 1 ? "cls=" : k == 4 ? " cmd=" : " n=") + hex8(v).substr(6); }
-    o += " p="; for (uint32_t k = 8; k < 28; k += 2) { uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += hex8(v).substr(6); }
+    o += " p="; for (uint32_t k = 8; k < 32; ++k) { if (k & 2) continue; uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += hex8(v).substr(6); }
     return o;
   }
   void note(const std::string& m) { if (notes.size() < 64) notes.push_back(m); }
@@ -101,6 +112,7 @@ public:
     if(trackUnknown)cpu_.beforeInstruction=[this](uint32_t,uint32_t word){
       inInstruction_=true;observations_.begin(word,[this](unsigned r){return cpu_.reg(r);},(cpu_.sr()&Or1k::kF)!=0);
     };
+    else if (!pcWatch.empty()) cpu_.beforeInstruction = [this](uint32_t pc, uint32_t) { pcWatchHit(pc); };
     else cpu_.beforeInstruction={};
   }
   void serialize(snap::Ar& a) {   // snapshot state of the running coprocessor (DRAM is in the machine's own section)
