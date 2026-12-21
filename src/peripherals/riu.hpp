@@ -998,8 +998,8 @@ public:
   // (bit 32) and expects it to run. ASSUMPTION: 90 kHz of the emulator's clock, always running; the player sets it again when it leaves a pause.
   bool stcRunning=false;
   uint64_t stc(uint64_t tick)const{return (stcBase_+(tick-stcSetAt_)*3/10400)&0x1ffffffffull;}   // 312 MHz -> 90 kHz
-  std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take another block (unset: always)
-  void tspFileInService();
+  std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take the next block (unset: always)
+  void tspFileInService(uint64_t cycles);
   TspFileIn tspFileIn;
   bool exploratoryTspPvr=false;
   bool pvrActive_=false,pvrRestart_=false;

@@ -949,7 +949,7 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   if(g_readHist.on && a<=0x1f206a01 && a+n>0x1f206a01 && atvLockedStation()>=0) ++g_readHist.m[0x0f000000u|a];
   if(g_readHist.on && a<=0x1f206a01 && a+n>0x1f206a01) ++g_readHist.m[0x0e000000u|(unsigned(atvTunedMHz()*4+4)&0xffff)|(unsigned(atvStations.size())<<16)];
   if(candidateTsp && a==0x1f202afc && n==2)
-    return tsp_.known()?((0xa5a5u&~TspQueue::countStatusMask)|tsp_.status()):0xa5a5;
+    return tsp_.known()?((0xa5a5u&~TspQueue::countStatusMask)|(tspFileInPacket?tspFileIn.status():tsp_.status())):0xa5a5;
   if(candidateGe && ge_.initialized() && a==0x1f20501c && n==2)
     return (0xa5a5u&~GeQueue::statusKnown)|ge_.status();
   if(candidateGe && a==0x1f2050c8 && n==2)return ge_.completedTag().value_or(0xa5a5);
@@ -1489,6 +1489,8 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     // The PM IR FIFO model owns EMPTY (bit 1) and RPT (bit 0) of status byte 1F007B59. The blanket zero must not override them: a forced 0 there reads as
     // "FIFO not empty", so every 108 ms IR poll popped a phantom raw 00 key, which closed any open menu page.
     if (candidatePmIrFifo_ && a <= 0x1f007b59 && uint64_t(a) + n > 0x1f007b59) { unsigned sh = 8 * (0x1f007b59 - a), kb = knownBits(0x1f007b59, 1) & 3; zv = (zv & ~(kb << sh)) | (v & (kb << sh)); }
+    // The file-input queue model owns the count/full/empty bits: a forced 0 reads as "idle", so the player overruns the queue.
+    if (tspFileInPacket && a == 0x1f202afc && n == 2) zv = v & kbAll;
     if (auto reg = usbLineStateRegister(a, n, &lineValue)) { zv &= ~(0xc0u << (8 * (reg - a))); zv |= lineValue << (8 * (reg - a)); }   // the guest-powered-PHY line-state hypotheses still apply
     if(zeroUnknownKeepsKnown && mayHaveHypothesis(a,n))for(const auto& h:hypothesisBits_)   // unverified firmware: explicit --exploratory-mmio-bits hypotheses still decide the bits they name (the rest of the word stays the blanket zero)
       if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){auto sh=8*(h.address-a);zv=(zv&~(uint32_t(h.mask)<<sh))|(uint32_t(h.value)<<sh);}
@@ -1503,15 +1505,16 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   if (!fastMmio) event("read", a, n, v, "write latch only; hardware side effects unverified");
   return v;
 }
-void Riu::tspFileInService() {   // EXPLORATORY file input: moves the pending block once the decoders have room, then clears START
-  if(!tspFileIn.address || (tspFileInRoom && !tspFileInRoom()))return;
-  const uint32_t address=tspFileIn.address,size=tspFileIn.size;
-  std::vector<uint8_t> data;data.reserve(size);
-  for(uint32_t at=0;at<size;at+=0x4000){auto part=dramRead(address+at,std::min<uint32_t>(0x4000,size-at));data.insert(data.end(),part.begin(),part.end());}
-  if(data.size()!=size)throw std::runtime_error("TSP file-in source unavailable");
-  tspFileIn.address=0;
-  put(0x1f202af8,2,get(0x1f202af8,2)&~1u);
-  tspFileIn.block(data,tspFileIn.stride,tspFileInPacket);
+// EXPLORATORY file input: moves queued blocks at the assumed input rate while the decoders have room.
+void Riu::tspFileInService(uint64_t cycles) {
+  while(tspFileIn.due(cycles) && (!tspFileInRoom || tspFileInRoom())) {
+    const auto [address,size,stride]=tspFileIn.queue.front();
+    std::vector<uint8_t> data;data.reserve(size);
+    for(uint32_t at=0;at<size;at+=0x4000){auto part=dramRead(address+at,std::min<uint32_t>(0x4000,size-at));data.insert(data.end(),part.begin(),part.end());}
+    if(data.size()!=size)throw std::runtime_error("TSP file-in source unavailable");
+    tspFileIn.queue.pop_front();
+    tspFileIn.block(data,stride,tspFileInPacket);
+  }
 }
 void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, uint64_t tick) {
   if(exploratoryAudioDsp)advanceAudioDsp(tick);
@@ -1894,7 +1897,6 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
     if(a==0x1f202be8 && tsp_.control(uint16_t(v),uint16_t(knownBits(a,2))))
       event("exploratory_tsp_reset",a,n,v,"HYPOTHETICAL active-low engine control bit1 reset coupling; queue emptied by original reset write, not by status reads");
     if(a==0x1f202bfc && tsp_.commandReset(uint16_t(v),uint16_t(knownBits(a,2)))) {
-      if(tspFileIn.address)put(0x1f202af8,2,get(0x1f202af8,2)&~1u);
       tspFileIn.reset();
       event("tsp_cmdq_reset",a,n,v,"original HAL command-queue reset bit11 asserted; pending work discarded by reset, not completed");
     }
@@ -1904,15 +1906,16 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       if((knownBits(0x1f202ae8,2)|(knownBits(0x1f202aec,2)<<16))!=0xffffffffu ||
          (knownBits(0x1f202af0,2)|(knownBits(0x1f202af4,2)<<16))!=0xffffffffu)
         throw std::runtime_error("TSP file-in descriptor contains unknown bits");
-      if(tspFileInPacket) {   // EXPLORATORY file input: START (bit 0) reads 1 until the decoders had room for the block (the player's own busy test, 0x83360)
+      if(tspFileInPacket) {   // EXPLORATORY file input: blocks wait in the command queue until the decoders have room; the player reads the queue count (0x83360, 0x8B214)
         if(!tsp_.known() || tsp_.held() || !dramRead || !size || address>=0x10000000u || size>0x10000000u-address)
           throw std::runtime_error("TSP file-in block outside DRAM or before the TSP reset was released");
         const unsigned stride=(knownBits(0x1f202b14,1)&1) && (get(0x1f202b14,1)&1)?get(0x1f202c20,1)+1:188;
         if(stride<188)throw std::runtime_error("TSP file-in packet size below 188 bytes");
-        if(tspFileIn.address)throw std::runtime_error("TSP file-in started while a block is pending");
-        tspFileIn.address=address;tspFileIn.size=size;tspFileIn.stride=stride;
+        if(tspFileIn.queue.size()<TspQueue::capacity)tspFileIn.queue.push_back({address,size,stride});
+        else { ++tspFileIn.refused; event("tsp_filein_refused",address,stride,size,"command queue full: block lost, hardware behaviour unknown"); }
+        put(0x1f202af8,2,v&~1u);
         event("tsp_filein_block",address,stride,size,"EXPLORATORY file input: packets go through the guest's PID filters");
-        tspFileInService();
+        tspFileInService(tick);
         return;
       }
       tsp_.submit({address,size,uint16_t(v),tick});
