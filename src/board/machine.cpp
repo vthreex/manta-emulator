@@ -103,12 +103,13 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     fileAudio_->out.hostOutput = false;   // a host backend turns this on when it starts reading
     riu_.fiqModel = true; if (!riu_.fiqChanged) riu_.fiqChanged = [this] { updateIrqLines(); };
     fileAudio_->publish = [this](unsigned offset, uint16_t v) { riu_.decDspPublish(offset, v); };
-    fileAudio_->interrupt = [this] { riu_.fiqRaise(61); };   // MsOS interrupt 0x3D in the firmware's table 80654D2C
+    fileAudio_->interrupt = [this] { riu_.fiqRaise(61); if (options_.exploratoryCoproMedia) copro_.raiseAudioIrq(); };   // both CPUs see the line; MsOS interrupt 0x3D in the firmware's table 80654D2C
     fileAudio_->readDram = [this](uint32_t address, size_t size) { try { return riu_.dramRead(address, size); } catch (const std::exception&) { return std::vector<uint8_t>(); } };
     riu_.decDspMemory = [this](uint16_t address) { return fileAudio_->memory(address); };
     riu_.decDspWrite = [this](unsigned offset, unsigned n) {
       auto touches = [&](unsigned reg) { return offset <= reg && reg < offset + n; };
       const uint64_t now = virtualTime_.cycles(dispatches_);
+      static int dbg=0; if(getenv("ADBG") && offset!=0x130 && dbg++<400) std::fprintf(stderr,"ADBG %llu cp%llu %x/%u=%x\n",(unsigned long long)dispatches_,(unsigned long long)copro_.instructions(),offset,n,unsigned(riu_.storedValue(0x1f225c00+offset,n)));
       if (touches(FileAudio::kUnread) || touches(FileAudio::kUnread + 1)) fileAudio_->unreadLines(uint16_t(riu_.storedValue(0x1f225c00 + FileAudio::kUnread, 2)));
       if (touches(FileAudio::kTag)) fileAudio_->tag(uint8_t(riu_.storedValue(0x1f225c00 + FileAudio::kTag, 1)), now);
       if (touches(FileAudio::kReset) && (riu_.storedValue(0x1f225c00 + FileAudio::kReset, 1) & 0x40)) fileAudio_->reset();
@@ -890,6 +891,13 @@ void Msd309Machine::attachCopro() {
 bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
   if (coproMedia_.owns(off, n)) { v = coproMedia_.read(off, n); return true; }
   if (Hvd::owns(off, n)) { v = coproHvd_.read(off, n); return true; }
+  // The audio decoder's registers (docs/file-audio-model.md): the movie player feeds the same DSP as the MUSIC tab. Registers nobody wrote yet are
+  // left to the coprocessor's own unknown-read rule.
+  if (fileAudio_ && off >= 0x25c00 && off + n <= 0x25e00) {
+    const uint32_t a = 0x1f200000u + off, full = n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1;
+    if ((riu_.knownBits(a, n) & full) != full) return false;
+    v = riu_.storedValue(a, n); return true;
+  }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
     const uint32_t full = n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1;
@@ -903,6 +911,13 @@ bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
 bool Msd309Machine::coproMediaWrite(uint32_t off, unsigned n, uint32_t v) {
   if (coproMedia_.owns(off, n)) { coproMedia_.write(off, n, v); return true; }
   if (Hvd::owns(off, n)) { coproHvd_.write(off, n, v); return true; }
+  if (fileAudio_ && off >= 0x25c00 && off + n <= 0x25e00) {
+    const auto previous = riu_.stopReason; riu_.stopReason.clear();
+    riu_.write(0x1f200000u + off, n, v, copro_.pc(), n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1, virtualTime_.cycles(dispatches_));
+    const auto failure = riu_.stopReason; riu_.stopReason = previous;
+    if (!failure.empty()) throw std::runtime_error("coprocessor audio decoder write: " + failure);
+    return true;
+  }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
     riu_.write(0x1f200000u + off, n, v, copro_.pc(), n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1, virtualTime_.cycles(dispatches_));

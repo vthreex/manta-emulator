@@ -1,9 +1,10 @@
 #pragma once
-// EXPLORATORY model of the MStar decoder (DEC) DSP playing an MPEG audio FILE (the MUSIC tab), opt-in with --exploratory-file-audio.
+// EXPLORATORY model of the MStar decoder (DEC) DSP playing MPEG audio or AAC (ADTS) from a file: the MUSIC tab, and the sound track of a movie
+// (there the coprocessor's player feeds the same ring). Opt-in with --exploratory-file-audio.
 //
 // What is real: the ORIGINAL firmware opens the file, picks the codec, starts/pauses/stops the decoder and copies the file bytes into the
 // decoder's input ring in guest DRAM whenever the decoder asks for them. This model only sees those bytes.
-// What is NOT real: the DSP program does not run; minimp3 decodes in its place. The register protocol below was read from the firmware's
+// What is NOT real: the DSP program does not run; minimp3 (MPEG audio) or FAAD2 (AAC) decodes in its place. The register protocol below was read from the firmware's
 // MIPS driver and from its own MP3 DSP program (load code 7), not measured on a set. docs/file-audio-model.md has the evidence.
 #include "audio/mpeg_audio.hpp"
 #include <cstdint>
@@ -55,6 +56,7 @@ private:
   void start(State s, uint64_t cycles);
   void request();
   bool decodeOne();
+  bool decodeAac();
   void publishStatus();
   struct Decoder;
   struct Free { void operator()(Decoder*) const; };
@@ -69,6 +71,8 @@ private:
   std::deque<int16_t> pcm_;                             // decoded stereo at rate_
   uint64_t frames_ = 0, playedMs_ = 0, playedRest_ = 0;  // sound released since the last start: whole ms and the rest in samples * 1000
   uint64_t clock_ = 0, credit_ = 0;        // credit_: cycles * rate not yet turned into whole samples
+  enum class Codec { Unknown, Mpeg, Aac } codec_ = Codec::Unknown;
+  unsigned channels_ = 0;
   unsigned rate_ = 0, layer_ = 0, bitrate_ = 0, bitrateIndex_ = 0, rateIndex_ = 0, mode_ = 0, version_ = 0;
   std::vector<int16_t> block_;
 };

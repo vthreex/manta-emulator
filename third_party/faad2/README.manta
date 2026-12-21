@@ -1,0 +1,4 @@
+FAAD2 AAC decoder library (GPL-2.0-or-later, see COPYING; "Code from FAAD2 is copyright (c) Nero AG, www.nero.com"), from
+https://github.com/knik0/faad2 commit a335040022e14ff9b6c54bbd459590d4c7edffe8 (2026-10-23).
+Only libfaad and its public header are vendored, unchanged. The build defines that replace its config.h are in sources.cmake.
+Used by src/audio/file_audio.* as the EXPLORATORY model of the decoder DSP for AAC sound (movies and .aac files).

@@ -3,13 +3,21 @@
 
 #define MINIMP3_NO_SIMD   // same build of the decoder as mpeg_audio.cpp, which holds the implementation
 #include "../../third_party/minimp3/minimp3.h"
+#include "../../third_party/faad2/neaacdec.h"
 
 namespace manta {
 namespace {
 constexpr uint64_t kClock = 312000000;
 constexpr size_t kMaxFrameBytes = 2881;   // largest MPEG audio frame including padding (MPEG-2.5 Layer II, 160 kbit/s at 8 kHz)
 }
-struct FileAudio::Decoder { mp3dec_t d; Decoder() { mp3dec_init(&d); } };
+struct FileAudio::Decoder {
+  mp3dec_t d;
+  NeAACDecHandle aac = nullptr;            // opened at the first AAC frame
+  Decoder() { mp3dec_init(&d); }
+  ~Decoder() { if (aac) NeAACDecClose(aac); }
+  Decoder(const Decoder&) = delete;
+  Decoder& operator=(const Decoder&) = delete;
+};
 void FileAudio::Free::operator()(Decoder* d) const { delete d; }
 
 void FileAudio::reset() {
@@ -23,6 +31,7 @@ void FileAudio::start(State s, uint64_t cycles) {
   dec_.reset(new Decoder);
   es_.clear(); esPos_ = 0; lastFrame_ = 0; pcm_.clear();
   frames_ = playedMs_ = playedRest_ = 0; clock_ = cycles; credit_ = 0; unread_ = 0;
+  codec_ = Codec::Unknown; channels_ = 0;
   rate_ = layer_ = bitrate_ = bitrateIndex_ = rateIndex_ = mode_ = version_ = 0;
   short_ = closed_ = ended_ = dry_ = decoded_ = false;
   out.reset();
@@ -74,7 +83,55 @@ void FileAudio::tag(uint8_t value, uint64_t cycles) {
   if (state_ != State::Pause) advance(cycles);
 }
 
+// Length of the ADTS frame at p, 0 if there is none. The movie player writes this header in front of every AAC frame (image 0x11370); .aac files have it.
+static size_t adtsFrame(const uint8_t* p, size_t n) {
+  if (n < 7 || p[0] != 0xff || (p[1] & 0xf6) != 0xf0 || (p[2] >> 2 & 15) > 12) return 0;
+  const size_t len = size_t(p[3] & 3) << 11 | size_t(p[4]) << 3 | p[5] >> 5;
+  return len > 7 ? len : 0;
+}
+
+bool FileAudio::decodeAac() {
+  while (esPos_ + 7 <= es_.size()) {
+    const uint8_t* p = es_.data() + esPos_;
+    const size_t len = adtsFrame(p, es_.size() - esPos_);
+    if (!len) { ++esPos_; continue; }
+    if (esPos_ + len > es_.size()) { if (short_) esPos_ = es_.size(); return false; }
+    esPos_ += len;
+    unsigned long rate = 0; unsigned char channels = 0;
+    if (!dec_->aac) {
+      dec_->aac = NeAACDecOpen();
+      if (!dec_->aac) { ++stats.errors; return false; }
+      auto* c = NeAACDecGetCurrentConfiguration(dec_->aac);
+      c->outputFormat = FAAD_FMT_16BIT; c->downMatrix = 1; NeAACDecSetConfiguration(dec_->aac, c);
+      if (NeAACDecInit(dec_->aac, const_cast<uint8_t*>(p), len, &rate, &channels) < 0) { NeAACDecClose(dec_->aac); dec_->aac = nullptr; ++stats.errors; continue; }
+    }
+    NeAACDecFrameInfo info{};
+    const auto* pcm = static_cast<const int16_t*>(NeAACDecDecode(dec_->aac, &info, const_cast<uint8_t*>(p), len));
+    if (info.error) { ++stats.errors; NeAACDecClose(dec_->aac); dec_->aac = nullptr; continue; }
+    if (info.samplerate) {
+      if (rate_ != info.samplerate) credit_ = 0;
+      rate_ = unsigned(info.samplerate);
+    }
+    if (info.channels) channels_ = info.channels;
+    const size_t n = info.channels ? info.samples / info.channels : 0;
+    if (state_ == State::Play) {
+      if (!n) pcm_.insert(pcm_.end(), 2048, 0);   // FAAD2 gives nothing for the first frame; its 1024 samples of time still pass
+      for (size_t i = 0; i < n; ++i) { pcm_.push_back(pcm[i * info.channels]); pcm_.push_back(pcm[i * info.channels + (info.channels > 1)]); }
+    }
+    bitrate_ = unsigned(len * 8 * rate_ / (n ? n : 1024) / 1000);
+    ++frames_; ++stats.frames; decoded_ = true;
+    return true;
+  }
+  if (short_) esPos_ = es_.size();
+  return false;
+}
+
 bool FileAudio::decodeOne() {
+  if (codec_ == Codec::Unknown) {
+    if (es_.size() - esPos_ < 7) return false;
+    codec_ = adtsFrame(es_.data() + esPos_, es_.size() - esPos_) ? Codec::Aac : Codec::Mpeg;
+  }
+  if (codec_ == Codec::Aac) return decodeAac();
   while (esPos_ < es_.size()) {
     // minimp3 accepts a frame only when it can see the next sync word, except at the end of the file
     const size_t avail = es_.size() - esPos_, want = lastFrame_ ? 2 * lastFrame_ + 8 : 2 * kMaxFrameBytes;
@@ -159,6 +216,7 @@ std::optional<uint32_t> FileAudio::memory(uint16_t address) const {
 
 std::string FileAudio::describe() const {
   if (!rate_) return "no audio frames decoded";
+  if (codec_ == Codec::Aac) return "AAC, " + std::to_string(rate_) + " Hz, " + (channels_ > 1 ? "stereo" : "mono") + ", about " + std::to_string(bitrate_) + " kbit/s";
   return std::string(rate_ < 16000 ? "MPEG-2.5" : version_ ? "MPEG-2" : "MPEG-1") + " Layer " + (layer_ == 1 ? "I" : layer_ == 2 ? "II" : "III") + ", " +
          std::to_string(rate_) + " Hz, " + (mode_ == 3 ? "mono" : "stereo") + ", " + std::to_string(bitrate_) + " kbit/s";
 }
