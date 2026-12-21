@@ -15,6 +15,7 @@
 #include "cpu/engine.hpp"
 #include "peripherals/riu.hpp"
 #include "peripherals/copro.hpp"
+#include "peripherals/copro_media.hpp"
 #include "storage/flash.hpp"
 #include "board/unknown_observations.hpp"
 #include "board/preserved_bits.hpp"
@@ -105,6 +106,7 @@ struct Options {
   uint32_t exploratoryCoproCapture=0;    // diagnostic: capture the value sequence written by the coprocessor to this RIU-window address
   uint32_t exploratoryCoproWatch=0;      // diagnostic: report writes to this coprocessor-DRAM word
   std::string exploratoryCoproDumpStart; // write DRAM and the mailbox bytes to FILE / FILE.mail when the coprocessor is released (offline harness input)
+  bool exploratoryCoproMedia=false;      // EXPLORATORY: the coprocessor's movie player reaches the TSP model and the media decoder model
   bool exploratoryCoproUartPace=false;   // EXPLORATORY: coprocessor UART TX takes one character time (16 x divisor x 10 core instructions, hypothesis)
   int exploratoryCoproMipsIrq=-1;       // EXPLORATORY: hardware interrupt index (FIQ bank 1/3: 32..63, 96..127) raised toward the MIPS when the coprocessor fires its reply mailbox; -1 = none
   bool exploratoryGeYuvStretch=false;   // EXPLORATORY: nearest stretch for packed YUV422 (GE format 0xE -> 0xE); needs --exploratory-ge-uniform-stretch
@@ -265,8 +267,11 @@ class Msd309Machine {
   Options options_;
   VirtualTime virtualTime_;
   Copro copro_;
+  CoproMedia coproMedia_;                // EXPLORATORY --exploratory-copro-media
   void startCopro(uint32_t riuAddress);
   void attachCopro();
+  bool coproMediaRead(uint32_t off, unsigned n, uint32_t& v);    // EXPLORATORY --exploratory-copro-media
+  bool coproMediaWrite(uint32_t off, unsigned n, uint32_t v);
   void wireUsbBus();
   mutable InputPicture inputPicture_;
   mutable std::vector<uint32_t> processedPicture_;   // inputPicture_ after the firmware-programmed colour pipeline (cache)

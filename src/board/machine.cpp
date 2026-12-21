@@ -796,7 +796,9 @@ void Msd309Machine::exportUsbFiles() const {
   } catch (const std::exception& e) { usbExportError_ = e.what(); }
 }
 void Msd309Machine::attachCopro() {
-  const size_t ramSize = std::min<size_t>(dramBacking_.size(), 0x08000000);
+  // The coprocessor sees both DRAM banks: its firmware prints "MIU1 BaseAddress: 8000000" and its movie player clears and fills buffers at
+  // 0x88100000.. (cached view of MIU1 physical 0x08100000). The backing already holds MIU0 (128 MB) followed by MIU1.
+  const size_t ramSize = std::min<size_t>(dramBacking_.size(), 0x10000000);
   copro_.jpdEnabled = options_.exploratoryCoproJpd;
   copro_.jpd.dumpPath = options_.exploratoryCoproJpdDump;
   copro_.jpd.ram = dramBacking_.data();
@@ -812,6 +814,12 @@ void Msd309Machine::attachCopro() {
       return value;
     }catch(...){riu_.stopReason=previous;return {};}
   };
+  if (options_.exploratoryCoproMedia) {
+    coproMedia_.ram = dramBacking_.data(); coproMedia_.ramSize = ramSize;
+    coproMedia_.ramWritten = [this](uint32_t a, size_t n) { preservedBits_.overwriteKnownMemory(a, n); unknownObservations_.overwriteKnownMemory(a, n); };
+    copro_.mediaRead = [this](uint32_t off, unsigned n, uint32_t& v) { return coproMediaRead(off, n, v); };
+    copro_.mediaWrite = [this](uint32_t off, unsigned n, uint32_t v) { return coproMediaWrite(off, n, v); };
+  }
   copro_.captureAddr = options_.exploratoryCoproCapture;
   copro_.seqLo = options_.exploratoryCoproSeqLo;
   copro_.seqHi = options_.exploratoryCoproSeqHi;
@@ -851,6 +859,32 @@ void Msd309Machine::attachCopro() {
       riu_.write(0x1f200000u+off,n,value,copro_.pc(),known,virtualTime_.cycles(dispatches_));
     };
   }
+}
+// EXPLORATORY --exploratory-copro-media. The TSP registers (1F202A00..1F202DFF) are one hardware block seen by both CPUs: the MIPS stops the TSP
+// before a movie and the coprocessor's own driver (image 0x89000..0x8D000, same HAL layout as the MIPS one at 805D6xxx) resets it, downloads its
+// TSP firmware from DRAM and starts the TSP CPU again. Those accesses go to the existing TSP model.
+bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
+  if (coproMedia_.owns(off, n)) { v = coproMedia_.read(off, n); return true; }
+  if (off >= 0x2a00 && off + n <= 0x2e00) {
+    const auto previous = riu_.stopReason; riu_.stopReason.clear();
+    const uint32_t full = n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1;
+    v = riu_.read(0x1f200000u + off, n, copro_.pc(), full, virtualTime_.cycles(dispatches_));
+    const auto failure = riu_.stopReason; riu_.stopReason = previous;
+    if (!failure.empty()) throw std::runtime_error("coprocessor TSP read: " + failure);
+    return true;
+  }
+  return false;
+}
+bool Msd309Machine::coproMediaWrite(uint32_t off, unsigned n, uint32_t v) {
+  if (coproMedia_.owns(off, n)) { coproMedia_.write(off, n, v); return true; }
+  if (off >= 0x2a00 && off + n <= 0x2e00) {
+    const auto previous = riu_.stopReason; riu_.stopReason.clear();
+    riu_.write(0x1f200000u + off, n, v, copro_.pc(), n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1, virtualTime_.cycles(dispatches_));
+    const auto failure = riu_.stopReason; riu_.stopReason = previous;
+    if (!failure.empty()) throw std::runtime_error("coprocessor TSP write: " + failure);
+    return true;
+  }
+  return false;
 }
 void Msd309Machine::startCopro(uint32_t riuAddress) {
   const size_t ramSize = std::min<size_t>(dramBacking_.size(), 0x08000000);
