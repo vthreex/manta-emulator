@@ -35,7 +35,7 @@ if(NOT MSVC)
  target_compile_options(manta_openh264 PRIVATE -w)
 endif()
 target_link_libraries(manta_openh264 PUBLIC Threads::Threads)
-target_sources(manta_core PRIVATE src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp)   # EXPLORATORY MVD video / MAD audio / source sound output models
+target_sources(manta_core PRIVATE src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/file_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp)   # EXPLORATORY MVD video / MAD audio / source sound output models
 target_link_libraries(manta_core PUBLIC manta_mpeg2 manta_openh264)
 target_link_libraries(manta_core PUBLIC manta_emu8051)
 target_include_directories(manta_core PUBLIC src "${UNICORN_INCLUDE}")
@@ -87,7 +87,7 @@ if(NOT WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/native/gen/tables.cpp")
   src/main.cpp src/ui/frontend_host.cpp
   src/cpu/engine.cpp src/cpu/openrisc.cpp src/cpu/vd_mcu.cpp src/board/machine.cpp
   src/peripherals/riu.cpp src/peripherals/gpio_i2c.cpp src/storage/flash.cpp src/storage/sha256.cpp
-  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp src/audio/audio_out.cpp
+  src/snapshot/snapshot.cpp src/profile/sampler.cpp src/video/h264_video.cpp src/video/mpeg2_video.cpp src/audio/mpeg_audio.cpp src/audio/file_audio.cpp src/audio/source_sound.cpp src/audio/mstar_dsp.cpp src/audio/audio_out.cpp
   native/runtime/runtime.cpp native/runtime/native_runner.cpp native/runtime/pages.cpp
   native/runtime/page_osk.cpp native/runtime/page_net.cpp native/runtime/page_browser.cpp
   native/runtime/http.cpp native/runtime/html_text.cpp
