@@ -150,6 +150,7 @@ def binary_capabilities(exe_path):
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
             '--exploratory-source-sound', '--exploratory-file-audio', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain',
+            '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-copro-media',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -619,7 +620,8 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         # --exploratory-copro-uart-pace / --exploratory-copro-realtime: needed for USB photos (the decoder's version check and the media player's
         # 300 ms coprocessor heartbeat); --exploratory-ge-pitch-wrap covers the photo slideshow's wipe transition.
         for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane',
-                   '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-ge-pitch-wrap'):
+                   '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-ge-pitch-wrap',
+                   '--exploratory-copro-media'):   # movies and recordings from USB (docs/usb-movie.md)
             if fl in caps and fl not in args:
                 args.append(fl)
         if '--exploratory-copro-mips-irq' in caps and '--exploratory-copro-mips-irq' not in args:

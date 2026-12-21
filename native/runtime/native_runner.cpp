@@ -231,7 +231,7 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
       // Only sleep the OpenRISC idle loop AFTER the boot logo JPEG decode has completed (and boot is past 650M dispatches),
       // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2. Post-boot busy code runs at 1/16 MIPS rate
       // so native MIPS speed stays near ~330 M/s (see Copro::slice; --exploratory-copro-realtime changes this).
-      const bool postBoot = cp.jpd.completed >= 1 && cur >= 650000000ull;
+      const bool postBoot = (cp.jpd.completed >= 1 || cp.realtime) && cur >= 650000000ull;   // a run from a later save state decodes no logo
       for (uint64_t i = 0; i < blocks; ++i) cp.slice(postBoot);
       a.movieTick();
     }
