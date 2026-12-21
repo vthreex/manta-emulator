@@ -42,7 +42,8 @@ def rel(a):
     return a.replace('|/', '|')[1:] if a.startswith('/') else a.replace('|/', '|')
 args = [rel(a) for a in cfg['args']]
 # The app's native build has models the deployed browser wasm may not have yet; they are added here until site/live is rebuilt.
-for extra in ['--exploratory-source-sound']:   # EXPLORATORY: source-sound=SRC[=FILE|tone] (docs/source-sound-model.md); silent until a sound is plugged
+for extra in ['--exploratory-source-sound',   # EXPLORATORY: source-sound=SRC[=FILE|tone] (docs/source-sound-model.md); silent until a sound is plugged
+              '--exploratory-file-audio']:    # EXPLORATORY: mp3 files in the MUSIC tab (docs/file-audio-model.md)
     if extra not in args:
         args.append(extra)
 h.update(json.dumps(args).encode())

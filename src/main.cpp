@@ -96,6 +96,8 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryAudioDsp = true;
       else if (a == "--exploratory-output-gain")
         o.exploratoryOutputGain = true;
+      else if (a == "--exploratory-file-audio")
+        o.exploratoryFileAudio = true;
       else if (a == "--exploratory-source-sound")
         o.exploratorySourceSound = true;
       else if (a == "--diagnostic-audio-idma-dump")
@@ -559,6 +561,7 @@ static int appMain(const std::vector<std::string> &args) {
                "--exploratory-dtv-stations 'MHz|bandwidth|FILE.ts[;...]' or off: IDEAL RF HYPOTHESIS, no OFDM/ADC/timing calibration; silicon lock/TPS fields only, never FEC software state or channels\n"
                "--exploratory-dtv-audio: EXPLORATORY audio output (needs --exploratory-dtv-demod): the MPEG audio PID the ORIGINAL firmware routes to its audio decoder (TSP filter destination 10) is decoded by minimp3 and played on the host sound device; the audio DSP is not emulated, firmware volume/mute are not applied\n"
                "--exploratory-source-sound: EXPLORATORY sound for ATV and the analog inputs: the remote function source-sound=SRC[=FILE.wav|FILE.mp3|tone] (SRC atv, av1, av2, svideo, scart, ypbpr, vga; =off unplugs) sets a host sound per source; it plays only while the ORIGINAL firmware routes that source to its audio input mux and unmutes its speaker (docs/source-sound-model.md); the audio DSP is not emulated, firmware volume is not applied\n"
+               "--exploratory-file-audio: EXPLORATORY decoder DSP model for MPEG audio files (MUSIC tab): the ORIGINAL firmware copies the file into the decoder's DRAM ring and starts/pauses/stops it; the bytes are decoded by minimp3 on the host instead of the DSP program; needs --candidate-audio-idma and --candidate-miu (docs/file-audio-model.md)\n"
                "--exploratory-audio-dsp: EXPLORATORY: run the ORIGINAL firmware's own sound-effects DSP program (uploaded through IDMA port 0, needs --candidate-audio-idma) on an interpreted 24-bit ADSP-218x-style core with MStar extensions; it starts when the loader writes PM word 0 (or restarts from the uploaded program after a state load) and talks to the MIPS through the mailbox registers (E3 load ack, F3 handshake). ISA extensions, mailbox byte order and DMA completion are hypotheses (docs/audio-dsp-core.md); the decoder DSP is not run\n"
                "--exploratory-output-gain: EXPLORATORY speaker gain stage for --exploratory-dtv-audio / --exploratory-source-sound: applies the ORIGINAL firmware's own speaker volume and mute writes (1F225B18 vol1 + mute bit, 1F225B50 vol2) as attenuation, so VOL+/VOL-/MUTE are heard; the dB law (1 dB per step, 0x0C = 0 dB, 1/8 dB fraction) is inferred from the firmware's volume tables, not measured (docs/audio-dsp-core.md)\n"
                "--audio-wav FILE: write the --exploratory-dtv-audio / --exploratory-source-sound output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"

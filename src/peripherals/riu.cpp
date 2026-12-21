@@ -1489,6 +1489,8 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     // The PM IR FIFO model owns EMPTY (bit 1) and RPT (bit 0) of status byte 1F007B59. The blanket zero must not override them: a forced 0 there reads as
     // "FIFO not empty", so every 108 ms IR poll popped a phantom raw 00 key, which closed any open menu page.
     if (candidatePmIrFifo_ && a <= 0x1f007b59 && uint64_t(a) + n > 0x1f007b59) { unsigned sh = 8 * (0x1f007b59 - a), kb = knownBits(0x1f007b59, 1) & 3; zv = (zv & ~(kb << sh)) | (v & (kb << sh)); }
+    // The file-input queue model owns the count/full/empty bits: a forced 0 reads as "idle", so the player overruns the queue.
+    if (tspFileInPacket && a == 0x1f202afc && n == 2) zv = v & kbAll;
     if (auto reg = usbLineStateRegister(a, n, &lineValue)) { zv &= ~(0xc0u << (8 * (reg - a))); zv |= lineValue << (8 * (reg - a)); }   // the guest-powered-PHY line-state hypotheses still apply
     if(zeroUnknownKeepsKnown && mayHaveHypothesis(a,n))for(const auto& h:hypothesisBits_)   // unverified firmware: explicit --exploratory-mmio-bits hypotheses still decide the bits they name (the rest of the word stays the blanket zero)
       if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){auto sh=8*(h.address-a);zv=(zv&~(uint32_t(h.mask)<<sh))|(uint32_t(h.value)<<sh);}
@@ -1707,10 +1709,12 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       const auto committed=port.writeAddress();
       if(port.data(offset-4,uint8_t(v)) && exploratoryAudioDsp && base==0x1f225a00 && committed && *committed==0)seDspBootPending_=true;
       if(port.writeAddress()!=committed)event("audio_idma_word_upload",a,3,v,"original four byte-port phases committed one 24-bit word; no DSP execution or readiness");
-    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)))){
+    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)),
+        decDspMemory && base==0x1f225c00 && port.readAddress()?decDspMemory(*port.readAddress()):std::nullopt)){
       event("audio_idma_read_request",a,n,v,"original request copied addressed uploaded word to readback lanes; unwritten data remains unknown");
     }
   }
+  if(decDspWrite && a>=0x1f225c00 && a<0x1f225e00)decDspWrite(a-0x1f225c00,n);
   if(candidateAvdMcuProgram && (a==0x1f2068c1 || a==0x1f2068c5 || a==0x1f2068c8 || a==0x1f2068c9 || a==0x1f2068d8)){
     if(n!=1)throw std::runtime_error("AVD MCU programming requires byte access");
     auto cursor=avdMcuProgram_.cursor();
@@ -1865,6 +1869,10 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         throw std::runtime_error("TSP indirect command unsupported; no borrowed Titania3 opcode response");
       if(!tsp_.known() || tsp_.held())throw std::runtime_error("TSP indirect access before known experimental reset release");
       auto target=tspSelectedTarget();
+      if(stcRunning && command==0x21 && (target==0x420488 || target==0x420490)) {
+        const uint64_t ticks=stc(tick);const auto word=uint32_t(target==0x420488?ticks:(ticks>>32)&1);
+        for(unsigned i=0;i<4;++i)bytes_[tspPayloadKey(target,i)]={uint8_t(word>>(8*i)),255};
+      }
       std::optional<OrWord> packetRead;
       if(candidateTspPackets && command==0x21)packetRead=tspTransport.read(target/2);
       for(unsigned lane=0;lane<4;++lane) {
@@ -1874,6 +1882,10 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
           if(packetRead)bytes_[port]={uint8_t(packetRead->value>>(8*lane)),uint8_t(packetRead->known>>(8*lane))};
           else{auto it=bytes_.find(key);bytes_[port]=it==bytes_.end()?RiuByte{}:it->second;}
         } else bytes_[key]=bytes_[port];
+      }
+      if(stcRunning && command==0x23 && (target==0x420488 || target==0x420490)) {
+        const uint64_t now=stc(tick),word=tspRawWord(target/2).value;
+        stcBase_=target==0x420488?(now&~0xffffffffull)|word:(now&0xffffffffull)|(word&1)<<32;stcSetAt_=tick;
       }
       if(candidateTspPackets && command==0x23)tspTransport.write(target/2,tspRawWord(target/2));
       if(command==0x21){tspReadTarget_=target;++tspIndirectReads_;}

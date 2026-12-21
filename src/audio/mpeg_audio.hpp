@@ -33,6 +33,8 @@ public:
   void restartClock() { started_ = false; }        // the next input or advance() starts a new timeline (after a pause)
   // Decode queued data until the PCM due at virtual time `cycles` (312 MHz timebase) has been produced.
   void advance(uint64_t cycles);
+  // Decoded PCM from another decoder model (src/audio/file_audio.hpp), through the same resampler, gain stage, tap and host ring.
+  void play(const int16_t* pcm, size_t samples, unsigned channels, unsigned rate) { emit(pcm, samples, channels, rate); }
   // Host side (any thread): take up to `frames` stereo frames of produced PCM. Returns the number written; the rest is the caller's silence.
   size_t read(int16_t* stereo, size_t frames);
   size_t buffered() const;                        // stereo frames waiting for the host

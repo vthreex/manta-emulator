@@ -97,18 +97,38 @@ Msd309Machine::Msd309Machine(Flash f, Options o) : flash_(std::move(f)), options
     sourceSound_ = std::make_unique<SourceSound>();
     sourceSound_->hostOutput = false;   // a host backend turns this on when it starts reading
   }
+  if (o.exploratoryFileAudio) {   // EXPLORATORY decoder DSP model for MPEG audio files (docs/file-audio-model.md)
+    if (!o.candidateAudioIdma || !o.candidateMiu) throw std::runtime_error("--exploratory-file-audio needs --candidate-audio-idma and --candidate-miu");
+    fileAudio_ = std::make_unique<FileAudio>();
+    fileAudio_->out.hostOutput = false;   // a host backend turns this on when it starts reading
+    riu_.fiqModel = true; if (!riu_.fiqChanged) riu_.fiqChanged = [this] { updateIrqLines(); };
+    fileAudio_->publish = [this](unsigned offset, uint16_t v) { riu_.decDspPublish(offset, v); };
+    fileAudio_->interrupt = [this] { riu_.fiqRaise(61); if (options_.exploratoryCoproMedia) copro_.raiseAudioIrq(); };   // both CPUs see the line; MsOS interrupt 0x3D in the firmware's table 80654D2C
+    fileAudio_->readDram = [this](uint32_t address, size_t size) { try { return riu_.dramRead(address, size); } catch (const std::exception&) { return std::vector<uint8_t>(); } };
+    riu_.decDspMemory = [this](uint16_t address) { return fileAudio_->memory(address); };
+    riu_.decDspWrite = [this](unsigned offset, unsigned n) {
+      auto touches = [&](unsigned reg) { return offset <= reg && reg < offset + n; };
+      const uint64_t now = virtualTime_.cycles(dispatches_);
+      if (touches(FileAudio::kUnread) || touches(FileAudio::kUnread + 1)) fileAudio_->unreadLines(uint16_t(riu_.storedValue(0x1f225c00 + FileAudio::kUnread, 2)));
+      if (touches(FileAudio::kTag)) fileAudio_->tag(uint8_t(riu_.storedValue(0x1f225c00 + FileAudio::kTag, 1)), now);
+      if (touches(FileAudio::kReset) && (riu_.storedValue(0x1f225c00 + FileAudio::kReset, 1) & 0x40)) fileAudio_->hardReset();
+      if (touches(FileAudio::kCommand)) fileAudio_->command(uint8_t(riu_.storedValue(0x1f225c00 + FileAudio::kCommand, 1)), now);
+    };
+  }
   if (o.exploratoryAudioDsp) {   // EXPLORATORY SE audio DSP on the interpreted core (docs/audio-dsp-core.md)
     if (!o.candidateAudioIdma) throw std::runtime_error("--exploratory-audio-dsp needs --candidate-audio-idma");
     riu_.exploratoryAudioDsp = true;
   }
   if (o.exploratoryOutputGain) {   // EXPLORATORY output gain stage: the firmware's speaker volume/mute applied after the decoder (docs/audio-dsp-core.md)
-    if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--exploratory-output-gain needs --exploratory-dtv-audio or --exploratory-source-sound");
+    if (!hasAudioOutput()) throw std::runtime_error("--exploratory-output-gain needs --exploratory-dtv-audio, --exploratory-source-sound or --exploratory-file-audio");
+    if (fileAudio_) fileAudio_->out.outputGain = [this] { return outputGainNow(); };
     if (dtvAudio_) dtvAudio_->outputGain = [this] { return outputGainNow(); };
     if (sourceSound_) sourceSound_->outputGain = [this] { return outputGainNow(); };
   }
   if (!o.audioWav.empty()) {
-    if (!dtvAudio_ && !sourceSound_) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio or --exploratory-source-sound");
+    if (!hasAudioOutput()) throw std::runtime_error("--audio-wav needs --exploratory-dtv-audio, --exploratory-source-sound or --exploratory-file-audio");
     wav_ = std::make_unique<WavOut>(o.audioWav);
+    if (fileAudio_) fileAudio_->out.tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
     if (dtvAudio_) dtvAudio_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
     if (sourceSound_) sourceSound_->tap = [this](const int16_t* s, size_t n) { wav_->write(s, n); };
   }
@@ -817,6 +837,7 @@ void Msd309Machine::attachCopro() {
     }catch(...){riu_.stopReason=previous;return {};}
   };
   if (options_.exploratoryCoproMedia) {
+    riu_.stcRunning = true;
     riu_.tspFileInPacket = [this](std::span<const uint8_t> ts) { onMoviePacket(ts); };
     // ASSUMPTION: the file input waits while the video bitstream buffer is full. The player normally stops earlier, on the buffer level it reads.
     riu_.tspFileInRoom = [this] { return !mvdCopro_.active || mvdCopro_.video.room() > riu_.tspFileIn.queue.front().size / 188; };
@@ -825,6 +846,9 @@ void Msd309Machine::attachCopro() {
     mvdCopro_.clockMoved = [this] { if (dtvAudio_) dtvAudio_->restartClock(); };
     coproMedia_.ram = dramBacking_.data(); coproMedia_.ramSize = ramSize;
     coproMedia_.ramWritten = [this](uint32_t a, size_t n) { preservedBits_.overwriteKnownMemory(a, n); unknownObservations_.overwriteKnownMemory(a, n); };
+    coproHvd_.ram = coproMedia_.ram; coproHvd_.ramSize = ramSize; coproHvd_.ramWritten = coproMedia_.ramWritten;
+    coproHvd_.now = [this] { return virtualTime_.cycles(dispatches_); };
+    coproHvd_.note = [this](const std::string& m) { coproMedia_.note(m); };
     copro_.mediaRead = [this](uint32_t off, unsigned n, uint32_t& v) { return coproMediaRead(off, n, v); };
     copro_.mediaWrite = [this](uint32_t off, unsigned n, uint32_t v) { return coproMediaWrite(off, n, v); };
   }
@@ -873,6 +897,14 @@ void Msd309Machine::attachCopro() {
 // TSP firmware from DRAM and starts the TSP CPU again. Those accesses go to the existing TSP model.
 bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
   if (coproMedia_.owns(off, n)) { v = coproMedia_.read(off, n); return true; }
+  if (Hvd::owns(off, n)) { v = coproHvd_.read(off, n); return true; }
+  // The audio decoder's registers (docs/file-audio-model.md): the movie player feeds the same DSP as the MUSIC tab. Registers nobody wrote yet are
+  // left to the coprocessor's own unknown-read rule.
+  if (fileAudio_ && off >= 0x25c00 && off + n <= 0x25e00) {
+    const uint32_t a = 0x1f200000u + off, full = n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1;
+    if ((riu_.knownBits(a, n) & full) != full) return false;
+    v = riu_.storedValue(a, n); return true;
+  }
   if (MvdCopro::owns(off, n)) { v = mvdCopro_.read(off, n); return true; }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
@@ -886,6 +918,14 @@ bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
 }
 bool Msd309Machine::coproMediaWrite(uint32_t off, unsigned n, uint32_t v) {
   if (coproMedia_.owns(off, n)) { coproMedia_.write(off, n, v); return true; }
+  if (Hvd::owns(off, n)) { coproHvd_.write(off, n, v); return true; }
+  if (fileAudio_ && off >= 0x25c00 && off + n <= 0x25e00) {
+    const auto previous = riu_.stopReason; riu_.stopReason.clear();
+    riu_.write(0x1f200000u + off, n, v, copro_.pc(), n == 4 ? 0xffffffffu : (1u << (n * 8)) - 1, virtualTime_.cycles(dispatches_));
+    const auto failure = riu_.stopReason; riu_.stopReason = previous;
+    if (!failure.empty()) throw std::runtime_error("coprocessor audio decoder write: " + failure);
+    return true;
+  }
   if (MvdCopro::owns(off, n)) { mvdCopro_.write(off, n, v); return true; }
   if (off >= 0x2a00 && off + n <= 0x2e00) {
     const auto previous = riu_.stopReason; riu_.stopReason.clear();
@@ -1129,9 +1169,9 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
   if(!m.options_.fastJit && m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff)==0){
     const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
     m.copro_.slice(postBoot);
-    if (m.mvdCopro_.active) m.movieTick();
+    m.movieTick();
   }
-  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
+  if((!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_ || m.fileAudio_) && (m.dispatches_ & 0x3fff)==0)m.serviceVirtualRemote();
   if(!m.options_.historyPcs.empty() && a>=0x80000000u && a<0x81000000u)
     for(auto pc:m.options_.historyPcs)if(pc==a){m.publishPreview();break;}
   if(!m.watchSet_.empty() && a>=0x80000000u && a<0x81000000u && ((a>>2)&0x3fffff)<m.watchSet_.size()*8 && (m.watchSet_[((a>>2)&0x3fffff)>>3]>>(((a>>2)&0x3fffff)&7)&1)){
@@ -1590,8 +1630,8 @@ void Msd309Machine::codeHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
   else if (uint32_t(a) <= m.prevPc_ && !m.options_.noLoopSkip) m.loopSkipVisit(uint32_t(a));   // backward transfer: possible busy-wait loop head
   m.prevPc_ = uint32_t(a);
   ++m.dispatches_;
-  if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) { m.copro_.run(0x4000); if (m.mvdCopro_.active) m.movieTick(); }
-  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_)) m.serviceVirtualRemote();
+  if (m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff) == 0) { m.copro_.run(0x4000); m.movieTick(); }
+  if ((m.dispatches_ & 0x3fff) == 0 && (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_ || m.fileAudio_)) m.serviceVirtualRemote();
   if (m.options_.previewStore && (m.dispatches_ & m.options_.previewMask) == 0 && m.previewDue()) m.publishPreviewLive();
   else if (!m.options_.gopFrameHistory.empty() && (m.dispatches_ & ((uint64_t(1) << m.options_.gopHistoryLog2) - 1)) == 0) m.publishPreview();
   m.recordPc(uint32_t(a));
@@ -1671,9 +1711,9 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
   if (m.options_.exploratoryCopro) {
     const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
     m.copro_.slice(postBoot);
-    if (m.mvdCopro_.active) m.movieTick();
+    m.movieTick();
   }
-  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_) m.serviceVirtualRemote();
+  if (!m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_ || m.fileAudio_) m.serviceVirtualRemote();
 }
 // Fast mode, every instruction: remember the PC (exact only here) and make CP0 Count observable exactly like tickInstr does.
 void Msd309Machine::pcHook(uc_engine *uc, uint64_t a, uint32_t sz, void *p) {
@@ -3017,10 +3057,14 @@ void Msd309Machine::onMoviePacket(std::span<const uint8_t> ts) {
 }
 // The picture the USB movie player shows now, from whichever decoder it runs: a number that changes with every picture, 0 = none.
 uint64_t Msd309Machine::movieSerial() const {
-  return mvdCopro_.active && mvdCopro_.video.hasPicture() ? mvdCopro_.video.serial() : 0;
+  if (coproHvd_.hasPicture()) return uint64_t(1) << 63 | coproHvd_.serial();   // H.264
+  return mvdCopro_.active && mvdCopro_.video.hasPicture() ? mvdCopro_.video.serial() : 0;   // MPEG-2
 }
-InputPicture Msd309Machine::moviePicture() const { return mvdCopro_.video.picture(); }
+InputPicture Msd309Machine::moviePicture() const { return coproHvd_.hasPicture() ? toBgra(coproHvd_.picture()) : mvdCopro_.video.picture(); }
 void Msd309Machine::movieTick() {
+  if (!options_.exploratoryCoproMedia) return;
+  coproHvd_.tick();
+  if (!mvdCopro_.active) return;
   mvdCopro_.tick();
   riu_.tspFileInService(virtualTime_.cycles(dispatches_));
   if (dtvAudio_ && movieAudio_ && mvdCopro_.running()) dtvAudio_->advance(virtualTime_.cycles(dispatches_));   // the sound runs while the picture does
@@ -3306,21 +3350,36 @@ void Msd309Machine::serviceSourceSound() {
                  sourceSound_->playing().empty() ? ("silent, was " + was).c_str() : ("playing " + sourceSound_->playing()).c_str(),
                  riu_.storedValue(0x1f2258d0, 1), riu_.storedValue(0x1f225b18, 1));
 }
+void Msd309Machine::serviceFileAudio() {
+  if (!fileAudio_) return;
+  fileAudio_->advance(virtualTime_.cycles(dispatches_));
+  const uint64_t started = fileAudio_->stats.starts + fileAudio_->stats.browses;
+  if (fileAudio_->frames() && started != fileAudioReported_) {   // once per song: the bit rate of a VBR file changes with every frame
+    fileAudioReported_ = started;
+    std::fprintf(stderr, "EXPLORATORY file audio at dispatch %llu: the firmware feeds its decoder %s, decoded by minimp3\n", (unsigned long long)dispatches_, fileAudio_->describe().c_str());
+  }
+}
 void Msd309Machine::setAudioHost(bool output, bool pace) {
+  if (fileAudio_) { fileAudio_->out.hostOutput = output; fileAudio_->out.paceToHost = pace; }
   if (dtvAudio_) { dtvAudio_->hostOutput = output; dtvAudio_->paceToHost = pace; }
   if (sourceSound_) { sourceSound_->hostOutput = output; sourceSound_->paceToHost = pace; }
 }
 size_t Msd309Machine::audioRead(int16_t* stereo, size_t frames) {
   size_t n = dtvAudio_ ? dtvAudio_->read(stereo, frames) : 0;
-  if (!sourceSound_) return n;
-  if (!n) return sourceSound_->read(stereo, frames);
-  // Both models produced (only at a source switch): mix, saturating
-  audioMix_.resize(frames * 2);
-  const size_t m = sourceSound_->read(audioMix_.data(), frames);
-  for (size_t i = 0; i < m * 2; ++i) stereo[i] = int16_t(std::clamp(int(i < n * 2 ? stereo[i] : 0) + int(audioMix_[i]), -32768, 32767));
-  return std::max(n, m);
+  // More than one model produces only at a source switch: mix, saturating
+  auto mix = [&](auto& model) {
+    if (!n) { n = model.read(stereo, frames); return; }
+    audioMix_.resize(frames * 2);
+    const size_t m = model.read(audioMix_.data(), frames);
+    for (size_t i = 0; i < m * 2; ++i) stereo[i] = int16_t(std::clamp(int(i < n * 2 ? stereo[i] : 0) + int(audioMix_[i]), -32768, 32767));
+    n = std::max(n, m);
+  };
+  if (sourceSound_) mix(*sourceSound_);
+  if (fileAudio_) mix(fileAudio_->out);
+  return n;
 }
 void Msd309Machine::serviceVirtualRemote() {
+  serviceFileAudio();
   serviceSourceSound();
   for (size_t i = 0; i < sarReleases_.size();)
     if (sarReleases_[i].first <= dispatches_) { riu_.setSarInput(sarReleases_[i].second, 3300); sarReleases_.erase(sarReleases_.begin() + i); } else ++i;
@@ -3431,7 +3490,8 @@ void Msd309Machine::publishPreview() const {
   if(riu_.geBlendCopies)frame.label+=" | EXPLORATORY GE blend-copy model in use (not Titania4 behavior)";
   if(riu_.geI2Glyphs)frame.label+=" | EXPLORATORY GE I2-glyph model in use (not Titania4 behavior)";
   if(riu_.geUniformStretches)frame.label+=" | EXPLORATORY GE uniform-stretch model in use (alpha semantics are a hypothesis, not Titania4 behavior)";
-  if(options_.exploratoryMvopPlane){
+  const bool movieOn=coproHvd_.hasPicture();   // EXPLORATORY --exploratory-copro-media: the MVOP input is a decoder, not a frame buffer
+  if(options_.exploratoryMvopPlane && !movieOn){
     // EXPLORATORY, NOT verified: the original MVOP HAL (writes from 80545xxx) programs RIU 0x1F202884/88 = frame base / 8 (the guest's YUV framebuffer),
     // 0x1F202894 = width, 0x1F202898 = height. Uses SC bank 0x10 reg 0x19 (mute) and regs 0x08..0x0B (display window relative to 0x04..0x07).
     auto rd16=[&](uint32_t a,uint32_t& v){uint8_t lo=0,hi=0;if(!riu_.coproPeekByte(a,lo))return false;if(!riu_.coproPeekByte(a+1,hi))hi=0;v=lo|(uint32_t(hi)<<8);return true;};   // ASSUMPTION: a never-written high byte reads 0 (the guest writes only the low byte of the base-high register)
@@ -3592,7 +3652,7 @@ void Msd309Machine::publishPreview() const {
       const double panelW=*phe-*phs+1,panelH=*pve-*pvs+1;
       int x0=0,x1=int(panelW)-1,y0=0,y1=int(panelH)-1;
       if(dhs&&dhe&&dvs&&dve&&*dhe>*dhs&&*dve>*dvs){x0=int(*dhs)-int(*phs);x1=int(*dhe)-int(*phs);y0=int(*dvs)-int(*pvs);y1=int(*dve)-int(*pvs);}
-      static const Riu::InputTiming noSignal{}; const auto& t=extSig?*extSig:noSignal; const double inW=t.hend>t.hstart?t.hend-t.hstart+1:inputPicture_.width, inH=t.vend>t.vstart?t.vend-t.vstart+1:inputPicture_.height;
+      static const Riu::InputTiming noSignal{}; const auto& t=extSig && !movieOn?*extSig:noSignal; const double inW=t.hend>t.hstart?t.hend-t.hstart+1:inputPicture_.width, inH=t.vend>t.vstart?t.vend-t.vstart+1:inputPicture_.height;
       double cx=0,cy=0,cw=inW,ch=inH;
       // YPbPr/VGA (EXPLORATORY): the analog capture window is counted in ADC samples, samples per line = ADC PLL divider (1F204C00) + 3; one picture
       // pixel = samples / mode H total ADC samples (2 for 576p component, 1 for the HD modes tested). ASSUMPTION: same H origin as the HDMI window.
@@ -3813,6 +3873,14 @@ std::string Msd309Machine::summary() const {
         ", \"errors\": " + std::to_string(a.errors()) + ", \"dropped_packets\": " + std::to_string(a.droppedPackets()) + ", \"queued_packets\": " + std::to_string(a.queued()) +
         ", \"samples_out\": " + std::to_string(a.samplesOut()) + ", \"gaps\": " + std::to_string(a.gaps()) + ", \"host_overruns\": " + std::to_string(a.hostOverruns()) +
         ", \"wav\": \"" + std::filesystem::path(options_.audioWav).generic_string() + "\", \"firmware_volume_applied\": " + std::string(options_.exploratoryOutputGain ? "true" : "false") + "}"; }()
+    << [&]{ if (!fileAudio_) return std::string(); const auto& a = *fileAudio_; const auto& s = a.stats;
+        std::ostringstream o; o << ",\n  \"file_audio\": {\"exploratory\": true, \"hardware_verified\": false, \"decoder\": \"minimp3 (host), not the DSP program\", \"format\": \"" << a.describe()
+          << "\", \"state\": \"" << (a.state() == FileAudio::State::Play ? "play" : a.state() == FileAudio::State::Browse ? "browse" : a.state() == FileAudio::State::Pause ? "pause" : "idle")
+          << "\", \"starts\": " << s.starts << ", \"browses\": " << s.browses << ", \"pauses\": " << s.pauses << ", \"resumes\": " << s.resumes << ", \"stops\": " << s.stops
+          << ", \"requests\": " << s.requests << ", \"blocks\": " << s.blocks << ", \"short_blocks\": " << s.shortBlocks << ", \"bytes\": " << s.bytes << ", \"unreadable_blocks\": " << s.unreadableBlocks
+          << ", \"frames\": " << s.frames << ", \"errors\": " << s.errors << ", \"underruns\": " << s.underruns << ", \"stray_tags\": " << s.strayTags
+          << ", \"unmodelled_commands\": " << s.unmodelledCommands << ", \"last_unmodelled_command\": " << unsigned(s.lastUnmodelled) << ", \"samples_out\": " << a.out.samplesOut()
+          << ", \"host_overruns\": " << a.out.hostOverruns() << ", \"firmware_volume_applied\": " << (options_.exploratoryOutputGain ? "true" : "false") << "}"; return o.str(); }()
     << [&]{ if (!sourceSound_) return std::string(); const auto& a = *sourceSound_;
         return ",\n  \"source_sound\": {\"exploratory\": true, \"plugged\": \"" + a.describe() + "\", \"audible_source\": \"" + audibleSource() +
         "\", \"selected_source\": \"" + soundSource() + "\", \"registers\": \"" + [&]{ char t[160]; const auto sc = riu_.scByte(1, 0x08); std::snprintf(t, sizeof t, "1F225B18=%02x/%02x 1F2258D0=%02x/%02x SC1.02=%02x/%02x 1F204A00=%02x/%02x 1F204A04=%04x/%04x 1F204A08=%04x/%04x",
@@ -4113,7 +4181,16 @@ std::string Msd309Machine::summary() const {
     s<<"], \"seq\": ["; for(size_t i=0;i<copro_.seq.size();++i){auto& e=copro_.seq[i];s<<(i?",":"")<<"["<<e[0]<<","<<e[1]<<","<<e[2]<<","<<e[3]<<"]";}
     s<<"], \"captured_writes\": ["; for(size_t i=0;i<copro_.captured.size();++i)s<<(i?",":"")<<copro_.captured[i];
     s<<"], \"io_log\": ["; {bool f=true; for(auto& kv:copro_.ioLog){s<<(f?"":", ")<<"[\""<<hex(kv.first)<<"\", "<<kv.second.reads<<", "<<kv.second.writes<<", \""<<hex(kv.second.last)<<"\", \""<<hex(kv.second.firstPc)<<"\"]"; f=false;}}
-    s<<"], \"pc_watch_log\": [";
+    s<<"]";
+    if(options_.exploratoryCoproMedia){
+      const auto& h=coproHvd_;
+      s<<", \"media\": {\"bdma_copies\": "<<coproMedia_.bdmaCopies<<", \"bdma_bytes\": "<<coproMedia_.bdmaBytes<<", \"bdma_searches\": "<<coproMedia_.bdmaSearches<<", \"bdma_matches\": "<<coproMedia_.bdmaMatches
+       <<", \"hvd\": {\"starts\": "<<h.starts<<", \"packets\": "<<h.packets<<", \"packet_bytes\": "<<h.packetBytes<<", \"bad_packets\": "<<h.badPackets<<", \"pictures_decoded\": "<<h.decoded
+       <<", \"pictures_shown\": "<<h.shown<<", \"pictures_dropped\": "<<h.dropped<<", \"flushes\": "<<h.flushes<<"}, \"log\": [";
+      for(size_t i=0;i<coproMedia_.log.size();++i)s<<(i?", ":"")<<"\""<<jsonText(coproMedia_.log[i])<<"\"";
+      s<<"]}";
+    }
+    s<<", \"pc_watch_log\": [";
     for(size_t i=0;i<copro_.pcWatchLog.size();++i)s<<(i?", ":"")<<'"'<<copro_.pcWatchLog[i]<<'"';
     s<<"], \"mail_log\": [";
     for(size_t i=0;i<copro_.mailLog.size();++i)s<<(i?", ":"")<<"\""<<jsonText(copro_.mailLog[i])<<"\"";

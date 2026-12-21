@@ -1295,6 +1295,7 @@ void htotalBranchJoinTests(){
 #include "usb_host_tests.inc"
 #include "audio_dsp_tests.inc"
 #include "source_sound_tests.inc"
+#include "file_audio_tests.inc"
 #include "pal_cvbs_tests.inc"
 #include "tsp_input_clock_tests.inc"
 void mcuPackedDataTests(){
@@ -3453,6 +3454,7 @@ int main() {
     palDecodeTests();
     spiNorProgramTests();
     sourceSoundTests();
+    fileAudioTests();
     usbHostTests();
     usbNoDeviceTests();
     vifCrLockBracketTests();

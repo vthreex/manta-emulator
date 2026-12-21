@@ -38,6 +38,10 @@ public:
   std::function<std::optional<uint32_t>()> geStatusRead;                    // GE command-queue status register (RIU+0x501C) as the shared GE model reports it; unset = plain latch/zero behaviour
   std::function<bool(uint32_t, uint8_t&)> mailRead;                        // shared RIU byte storage (known bytes only)
   std::function<void(uint32_t, uint8_t)> mailWrite;
+  // EXPLORATORY --exploratory-copro-media: hardware interrupt 61 (audio decoder DSP, OS vector 0x3D), index 0x20 + bit 29: status 0x32B5 and mask 0x3295,
+  // bit 5. Latched; the dispatcher clears it by writing the status word back (0xC58B8).
+  bool audioIrqPending = false;
+  void raiseAudioIrq() { if (started && !stopped) { audioIrqPending = true; updateIrq(); } }
   std::function<bool()> tspFiqPending; // candidate source47, derived only from original TSP's AEON notification FIRE bit
   // Coherent connection to the board's existing RIU devices. No value is
   // supplied unless their known-bit mask covers the complete read.
@@ -274,7 +278,8 @@ private:
       const bool known=trackUnknown?(intcBitKnown_[index]&0x80)!=0:intcKnown_[index]!=0;
       tspLevel=tspFiqPending() && known && !(intc_[index]&0x80);
     }
-    const bool level=mailboxLevel || tspLevel;
+    const bool audioLevel=audioIrqPending && intcKnown_[0x3295-kIntcBase] && !(intc_[0x3295-kIntcBase]&0x20);
+    const bool level=mailboxLevel || tspLevel || audioLevel;
     if (mailboxLevel && !irqLine2_) ++mailboxIrqs;
     irqLine2_ = level;
     cpu_.setLevel(2, level);
@@ -338,6 +343,7 @@ private:
             // Mailbox113 and, only when attached, original TSP source47.
             uint8_t b = (o == 0x32BC && pending113()) ? 2 : 0;
             if(o==0x32b1 && tspFiqPending && tspFiqPending())b|=0x80;
+            if(o==0x32b5 && audioIrqPending)b|=0x20;
             // With the connected RIU fabric, pending status is derived from
             // the configured device sources. Other devices have no wired CP
             // interrupt output; this is a bounded fabric, not a read-zero
@@ -442,6 +448,7 @@ private:
       }
       if (off >= kIntcBase && off + n <= kIntcEnd) {
         ++intcWrites_;
+        if (audioIrqPending && off<=0x32b5 && off+n>0x32b5 && (v>>(8*(0x32b5-off))&0x20)) { audioIrqPending=false; updateIrq(); }
         if (isStatus(off)) return;   // status write semantics unverified: ignored (the only modelled source is level-derived)
         for (unsigned i = 0; i < n; ++i) { const auto mask=uint8_t(known>>(8*i));intc_[off + i - kIntcBase] = uint8_t(v >> (8 * i)); intcKnown_[off + i - kIntcBase] = mask==255;intcBitKnown_[off+i-kIntcBase]=mask; }
         updateIrq();

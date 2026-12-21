@@ -42,7 +42,7 @@ private:
   // address relative to that bank), +10/14 source, +18/1C destination, +20/24 length. The transfer completes at once: DONE (bit 3).
   void startBdma() {
     const uint32_t srcReg = bdma32(0x10), dstReg = bdma32(0x18), len = bdma32(0x20);
-    char b[128]; std::snprintf(b, sizeof b, "BDMA mode %02x%02x misc %02x src %08x dst %08x len %x", bdma_[9], bdma_[8], bdma_[12], srcReg, dstReg, len); note(b);
+    char b[128]; std::snprintf(b, sizeof b, "BDMA mode %02x%02x misc %02x src %08x dst %08x len %x", bdma_[9], bdma_[8], bdma_[12], srcReg, dstReg, len); if (bdmaCopies + bdmaSearches < 16) note(b);
     if (bdma_[8] == 0x30 && bdma_[9] == 0x02 && !(bdma_[12] & 1)) {   // pattern search (0xC3214), see bdma_search.hpp
       const uint32_t from = srcReg & 0x1fffffffu;   // the player passes cached 0x8xxxxxxx addresses
       if (!len || from >= ramSize || len > ramSize - from) throw std::runtime_error(std::string("coprocessor BDMA search outside DRAM: ") + b);

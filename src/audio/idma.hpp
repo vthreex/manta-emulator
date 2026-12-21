@@ -39,11 +39,13 @@ public:
         words_[*writeAddress_]=staged_;++*writeAddress_;++wordWrites;writeCompleted_=true;break;}
     phase_=(phase_+1)%4;return phase_==0;
   }
-  bool command(uint8_t value,uint8_t known){
+  // `modelled`: a word of decoder memory supplied by an EXPLORATORY model for this read; it is not stored as an uploaded word.
+  bool command(uint8_t value,uint8_t known,std::optional<uint32_t> modelled={}){
     if(!(known&8) || !(value&8))return false;
     if(!readAddress_)throw std::runtime_error("audio IDMA read request without original read address");
     auto it=words_.find(*readAddress_);
     readbackKnown_=it!=words_.end();if(readbackKnown_)readback_=it->second;
+    if(modelled){readbackKnown_=true;readback_={uint8_t(*modelled),uint8_t(*modelled>>8),uint8_t(*modelled>>16)};}
     ++*readAddress_;++wordReads;readCompleted_=true;return true;
   }
   unsigned statusKnown()const{return (writeCompleted_?0x10:0)|(readCompleted_?8:0);}
@@ -56,6 +58,7 @@ public:
     return {};
   }
   size_t initializedWords()const{return words_.size();}
+  std::optional<uint16_t> readAddress()const{return readAddress_;}
   std::optional<uint16_t> writeAddress()const{return writeAddress_;}
   const std::map<uint16_t,std::array<uint8_t,3>>& words()const{return words_;}   // guest-uploaded words (byte 0 = low, 2 = high)
   std::vector<uint8_t> stateBytes()const{

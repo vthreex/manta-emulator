@@ -210,6 +210,7 @@ class Riu {
   GopPalette palette_;
   TspQueue tsp_;
   std::optional<uint32_t> tspReadTarget_;
+  uint64_t stcBase_=0,stcSetAt_=0;
   uint64_t tspIndirectReads_=0,tspIndirectWrites_=0;
   TspDownload tspDownload_;
   uint32_t tspDownloadSource_=0;
@@ -362,6 +363,10 @@ public:
   bool candidateAvdMcuProgram=false;
   bool candidateAudioIdma=false;
   const AudioIdma& audioIdma(unsigned i)const{return audioIdma_[i];}
+  // EXPLORATORY file audio (src/audio/file_audio.hpp): the machine model behind the decoder DSP port 1F225C00. Unset = no model.
+  std::function<void(unsigned offset,unsigned n)> decDspWrite;            // after a guest write to 1F225C00+offset was stored
+  std::function<std::optional<uint32_t>(uint16_t address)> decDspMemory;                // IDMA read of decoder memory
+  void decDspPublish(unsigned offset,uint16_t v){bytes_[storageKey(0x1f225c00u+offset)]={uint8_t(v),255};bytes_[storageKey(0x1f225c01u+offset)]={uint8_t(v>>8),255};}
   // EXPLORATORY audio SE DSP (src/audio/mstar_dsp.hpp, docs/audio-dsp-core.md): runs the firmware's own uploaded sound-effects DSP
   // program (IDMA port 0 + its external window in guest DRAM) on the interpreted core. Needs candidateAudioIdma.
   bool exploratoryAudioDsp=false;
@@ -989,6 +994,10 @@ public:
   // EXPLORATORY TSP PVR record engine (--exploratory-tsp-pvr, "str2mi"): see Riu::pvrRecord. Not in snapshots: the write address restarts at the
   // ping-pong head on the next enable/flush, so a snapshot taken mid-recording resumes with a jump the firmware's own reader sees as a wrap.
   std::function<void(std::span<const uint8_t>)> tspFileInPacket;   // EXPLORATORY file input (set by --exploratory-copro-media): receives each 188-byte packet
+  // EXPLORATORY system time clock (set by --exploratory-copro-media): the movie player sets it through TSP registers 420488 (low 32 bits) and 420490
+  // (bit 32) and expects it to run. ASSUMPTION: 90 kHz of the emulator's clock, always running; the player sets it again when it leaves a pause.
+  bool stcRunning=false;
+  uint64_t stc(uint64_t tick)const{return (stcBase_+(tick-stcSetAt_)*3/10400)&0x1ffffffffull;}   // 312 MHz -> 90 kHz
   std::function<bool()> tspFileInRoom;   // the decoders' input buffers can take the next block (unset: always)
   void tspFileInService(uint64_t cycles);
   TspFileIn tspFileIn;
