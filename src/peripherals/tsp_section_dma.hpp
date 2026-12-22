@@ -1,6 +1,8 @@
 #pragma once
 #include "cpu/openrisc.hpp"
 #include <span>
+#include <cstdio>
+#include <string>
 #include <vector>
 #include <utility>
 
@@ -24,6 +26,7 @@ struct TspSectionDma {
     for(unsigned bit=0;bit<8;++bit)crc=(crc<<1)^((crc&0x80000000u)?0x04c11db7u:0);
     return crc;
   }
+  static std::string hex(uint32_t v){char b[12];std::snprintf(b,sizeof b,"0x%08x",v);return b;}
   static uint32_t miuAddress(uint32_t address){
     if(address>=0x80000000 && address<0x88000000)return address-0x80000000;
     if(address<0x08000000)return address;
@@ -34,9 +37,14 @@ struct TspSectionDma {
     if(cmd!=0x89 && cmd!=0x09)throw std::runtime_error("TSP section DMA command not yet modeled");
     if(packet.size()!=188 || source>188 || !length || length>188-source)
       throw std::runtime_error("TSP section DMA exceeds the actual packet");
-    const auto start=require(ring.start),end=require(ring.end),read=require(ring.read),cur=require(ring.current);
+    const auto start=require(ring.start),end=require(ring.end),cur=require(ring.current);
+    // With the multimedia coprocessor running (--exploratory-copro-media) the live DTV read pointer was seen as the plain DRAM address (0x02f43020)
+    // while start/end/current use the 0x8xxxxxxx alias. Which CPU writes it is not established. Both name the same byte under miuAddress(), the alias
+    // rule this model already applies to every transfer, so the read pointer is compared in the ring's own alias. Other addresses still stop in miuAddress().
+    const auto rawRead=require(ring.read);
+    const auto read=miuAddress(rawRead)-miuAddress(start)+start;
     if((start&7) || start>=end || read<start || read>=end || cur<start || cur>=end || miuAddress(end-1)-miuAddress(start)!=end-start-1)
-      throw std::runtime_error("TSP section DMA ring is outside the supported descriptor layout");
+      throw std::runtime_error("TSP section DMA ring is outside the supported descriptor layout (start "+hex(start)+", end "+hex(end)+", read "+hex(rawRead)+", current "+hex(cur)+")");
     const uint32_t free=read>cur?read-cur-1:(end-cur)+(read-start)-1;
     Transfer transfer;transfer.current=cur;transfer.crc=cmd==0x89?0xffffffffu:require(ring.crc);
     if(length>free){if(!dropOnOverflow)throw std::runtime_error("TSP section DMA overflow policy unresolved");++dropped;transfer.crc^=1;return transfer;}

@@ -175,6 +175,8 @@
   "--exploratory-pm51-standby",
   "--exploratory-bdma-kseg-addr",
   "--exploratory-tsp-pvr",
+  "--exploratory-source-sound",
+  "--exploratory-file-audio",
   "--exploratory-output-gain",
   "--exploratory-provenance-extensions",
   "--exploratory-dtv-stations",
@@ -225,7 +227,7 @@
   "state.snap": 27430694,
   "files/ir-keymap.tsv": 7884,
   "files/sar-keymap.tsv": 1313,
-  "manta.wasm": 40675042,
+  "manta.wasm": 41330126,
   "files/dtv.ts": 1954448
  },
  "versions": {
@@ -235,8 +237,8 @@
   "state.snap": "21c632a059a7",
   "files/ir-keymap.tsv": "7a5aba2a8dbb",
   "files/sar-keymap.tsv": "2306b2d48ac3",
-  "manta.wasm": "3d4a852cfe17",
-  "manta.js": "ccfc1e92b373",
+  "manta.wasm": "6398920b205f",
+  "manta.js": "e61f424b6b8c",
   "worker.js": "9e8b7358ea4b",
   "files/dtv.ts": "a975c70d9caa"
  },

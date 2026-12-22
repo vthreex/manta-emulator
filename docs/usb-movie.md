@@ -51,3 +51,16 @@ Pictures in `evidence/usb-movie/`.
 - The state of the decoders is not in save states: a state loaded in the middle of a movie does not continue it.
 - Rewind, seeking by time and subtitles were not checked.
 - The browser version needs a rebuilt wasm before its profile can use these options.
+
+## Browser build and live DTV with the coprocessor (2026-12-22)
+
+- The browser and Android builds use the recompiled CPU with a register store instead of Unicorn, so `--exploratory-copro-mips-irq` used to stop the run
+  ("MIPS external interrupt lines require the Manta IRQ extension"). The recompiled CPU already reads the line state itself (`native_runner.cpp`,
+  `c.ext_irq`), so `Engine::setIrqLines` is now a no-op in `MANTA_NATIVE_RUNNER` builds.
+- With `--exploratory-copro-media`, live DTV (from the NO SIGNAL save state, SOURCE -> DTV) stopped after about 8 s: "TSP section DMA ring is outside the
+  supported descriptor layout". The ring's read pointer arrived as the plain DRAM address (0x02f43020) while start/end/current use the 0x8xxxxxxx alias.
+  Which CPU writes it is not established. The section DMA model now compares the read pointer under the same two-alias rule it already applies to every
+  transfer (`tsp_section_dma.hpp`); other addresses still stop.
+- Speed: with the coprocessor profile, live DTV in the browser build (node, same host) runs about 8 M dispatches/s against about 23 M/s without it,
+  because the coprocessor code outside its delay loop runs 1:1 with the MIPS. The browser profile (`site/live/config.json`) therefore does not pass the
+  coprocessor options yet (photos/movies are desktop and Android only); it does pass `--exploratory-file-audio` and `--exploratory-source-sound`.

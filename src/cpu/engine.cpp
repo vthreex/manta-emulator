@@ -81,6 +81,8 @@ void Engine::tickCount(uint32_t delta) {
 void Engine::setIrqLines(uint32_t mask) {
 #ifdef UC_MIPS_MANTA_IRQ_API
   check(uc_reg_write(handle, UC_MIPS_REG_CP0_IRQ, &mask));
+#elif defined(MANTA_NATIVE_RUNNER)
+  (void)mask;   // the recompiled CPU reads Machine::irqLinesApplied_ itself (native_runner.cpp: c.ext_irq), so the register store needs nothing
 #else
   (void)mask;
   throw std::runtime_error("MIPS external interrupt lines require the Manta IRQ extension of the engine (tools/patch_unicorn_irq.py)");
