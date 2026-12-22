@@ -29,8 +29,9 @@ Nothing here was measured on a set. Every register and field the models use is r
   emulator's clock. With a clock that stood still the player waited for its sound. ASSUMPTION: the clock never stops; the player sets it again after a pause.
 - **Sound feeding.** The DSP interrupt (hardware 61, OS vector 0x3D) also reaches the coprocessor (status 0x32B5 / mask 0x3295 bit 5). Its handler
   (image 0x108D8) fills the same ring as the MUSIC tab. The tag starts at 1 after each decoder reset, so the model forgets the old tag on reset (ASSUMPTION).
-- **Idle cost.** Starting from a save state the logo is never decoded, so the coprocessor idle loop used to run at full length. With
-  `--exploratory-copro-realtime` it is now shortened there too (400 M dispatches from the live state: 9.3 s, 20.2 s before, 8.5 s without coprocessor).
+- **Idle cost.** Starting from a save state the logo is never decoded, so the coprocessor idle loop runs at full length until the first JPD decode
+  (400 M dispatches from the live state: 20.2 s, 8.5 s without coprocessor). A shortcut that also shortened it under `--exploratory-copro-realtime`
+  (9.3 s) was reverted: with it the TV side stopped the 20 s mp4 after about 16 to 18 s.
 - **Live TV.** With `--diagnostic-riu-zero-unknown-reads` the coprocessor read the GE queue status as 0 ("[GE] Wait command queue: n : 0, 10") and hung as
   soon as DTV started its other image. It now asks for the modelled bits only.
 
