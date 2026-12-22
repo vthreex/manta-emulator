@@ -83,6 +83,7 @@ private:
       put32(volInfo_ + 4, video.width()); put32(volInfo_ + 8, video.height());
       put8(volInfo_ + 0x10, uint8_t(rate)); put8(volInfo_ + 0x11, video.progressive());
       put8(volInfo_ + 0x20, uint8_t(video.pixelWidth())); put8(volInfo_ + 0x21, uint8_t(video.pixelHeight()));   // printed as "Par(%dx%d)"
+      put8(volInfo_ + 0x15, 1);                    // first picture shown (MDrv_MVD_Is1stFrmRdy, 0x98180)
       put32(volInfo_ + 0x28, rate);
     }
     if (!frameInfo_) return;
@@ -106,7 +107,7 @@ private:
         reply(0x11114237u);
         video.reset(); active = true; held = stepping_ = stepDone_ = syncOn_ = lastFrameShow_ = finished_ = false; seen_ = video.serial(); doneBits_ = 0;
         break;
-      case 0x57: volInfo_ = arg << 3; break;
+      case 0x57: volInfo_ = arg << 3; put8(volInfo_ + 0x15, 0); break;
       case 0x58: frameInfo_ = arg << 3; break;
       case 0x10: streamStart_ = arg << 3; break;
       case 0x11: streamEnd_ = arg << 3; if (streamEnd_ > streamStart_) video.setBuffer((streamEnd_ - streamStart_) / 184); break;
