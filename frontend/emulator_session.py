@@ -149,8 +149,9 @@ def binary_capabilities(exe_path):
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
-            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain', '--exploratory-pm51-standby',
-            '--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr',
+            '--exploratory-source-sound', '--exploratory-file-audio', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain',
+            '--exploratory-pm51-standby', '--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr',
+            '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-copro-media',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -539,6 +540,8 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
                 args.append(f)
         if '--exploratory-source-sound' in caps and '--exploratory-source-sound' not in args:
             args.append('--exploratory-source-sound')   # EXPLORATORY: source-sound=SRC[=FILE|tone] remote function (src/audio/source_sound.hpp); silent until plugged
+        if '--exploratory-file-audio' in caps and '--exploratory-file-audio' not in args:
+            args.append('--exploratory-file-audio')   # EXPLORATORY: decoder DSP model for mp3 files in the MUSIC tab (src/audio/file_audio.hpp)
         use_real_copro = st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps
         for h in ['1f225dd8:ff:00+init', '1f225cbc:ff:00+init', '1f206728:ff:00+ack', '1f206729:ff:00+ack', '1f004074:ff:00+init', '1f004075:ff:00+init', '1f203600:ff:00+init', '1f203601:ff:00+init', '1f225cb0:ff:00+init', '1f205e78:ff:00+init@1', '1f205e79:f4:00+init@1', '1f203fe1:01:01+rmw', '1f206700:01:00+ack']:
             if use_real_copro and h.startswith(('1f206700:', '1f206728:', '1f206729:')):
@@ -622,7 +625,11 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         elif (not unverified_image or code_matches_original(fw)) and '--native-cold-boot' in caps:
             args += ['--native-cpu', '--native-cold-boot']
     if st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps:
-        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane'):
+        # --exploratory-copro-uart-pace / --exploratory-copro-realtime: needed for USB photos (the decoder's version check and the media player's
+        # 300 ms coprocessor heartbeat); --exploratory-ge-pitch-wrap covers the photo slideshow's wipe transition.
+        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane',
+                   '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-ge-pitch-wrap',
+                   '--exploratory-copro-media'):   # movies and recordings from USB (docs/usb-movie.md)
             if fl in caps and fl not in args:
                 args.append(fl)
         if '--exploratory-copro-mips-irq' in caps and '--exploratory-copro-mips-irq' not in args:

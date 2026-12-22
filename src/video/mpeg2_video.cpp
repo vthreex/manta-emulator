@@ -15,25 +15,56 @@ void Mpeg2Video::reset() {
   if (dec_->d) mpeg2_close(dec_->d);
   dec_->d = mpeg2_init();
   inPes_ = false; pesHeaderLeft_ = 0; pesHeader_.clear();
-  queue_.clear(); started_ = false; accepting_ = true; decodedSerial_ = 0;
+  queue_.clear(); started_ = false; accepting_ = true; flushed_ = false; decodedSerial_ = 0;
+  bytesIn_ = bytesOut_ = 0; shownPts_ = 0; held_ = false;
 }
 
 void Mpeg2Video::feedPacket(std::span<const uint8_t> ts) {
   if (ts.size() != 188 || ts[0] != 0x47) return;
+  if (flushed_) {   // after a flush the decoder searches for a start: the player's padding packets carry none and are consumed
+    if (!(ts[1] & 0x40)) { const size_t n = payloadBytes(ts); bytesIn_ += n; bytesOut_ += n; return; }
+    flushed_ = false;
+  }
   // Input faster than the frame rate (a short clip looping on the aerial): when the buffer is full, refuse input and resume only at a
   // packet that starts a sequence header, so the decoder only ever sees whole groups of pictures (no broken references).
-  constexpr size_t kMaxQueued = 2048;   // ~385 KB of transport packets: about 3 s at 1 Mbit/s, keeps the picture close to the input
   if (!accepting_) {
     bool seq = false;
     if (ts[1] & 0x40) for (size_t i = 4; i + 3 < 188 && !seq; ++i) seq = ts[i] == 0 && ts[i + 1] == 0 && ts[i + 2] == 1 && ts[i + 3] == 0xb3;
-    if (!seq || queue_.size() > kMaxQueued / 2) { ++dropped_; return; }
+    if (!seq || queue_.size() > maxQueued_ / 2) { ++dropped_; return; }
     accepting_ = true;
   }
-  if (queue_.size() >= kMaxQueued) { accepting_ = false; ++dropped_; return; }
+  if (queue_.size() >= maxQueued_) { accepting_ = false; ++dropped_; return; }
   std::array<uint8_t, 188> p; std::copy(ts.begin(), ts.end(), p.begin()); queue_.push_back(p);
+  bytesIn_ += payloadBytes(ts);
+}
+
+size_t Mpeg2Video::payloadBytes(std::span<const uint8_t> ts) {
+  const unsigned afc = (ts[3] >> 4) & 3;
+  if (!(afc & 1)) return 0;
+  const size_t at = afc == 3 ? 5u + ts[4] : 4u;
+  return at < 188 ? 188 - at : 0;
+}
+
+void Mpeg2Video::flush() {
+  if (dec_->d) mpeg2_reset(dec_->d, 1);
+  queue_.clear(); bytesOut_ = bytesIn_;
+  inPes_ = false; pesHeaderLeft_ = 0; pesHeader_.clear();
+  accepting_ = true; flushed_ = true;
+}
+
+void Mpeg2Video::hold(bool on, uint64_t cycles) {
+  if (held_ && !on) { startCycles_ = cycles; decodedSerial_ = 0; }
+  held_ = on;
+}
+
+bool Mpeg2Video::step(uint64_t) {
+  const uint64_t before = serial_;
+  while (serial_ == before && !queue_.empty()) { const auto p = queue_.front(); queue_.pop_front(); decodePacket(p); }
+  return serial_ != before;
 }
 
 void Mpeg2Video::advance(uint64_t cycles) {
+  if (held_) return;
   if (!started_) { if (queue_.empty()) return; started_ = true; startCycles_ = cycles; }
   // pictures due: elapsed seconds * 27 MHz / frame period, the first one at once
   const uint64_t elapsed = cycles - startCycles_;
@@ -46,6 +77,7 @@ void Mpeg2Video::advance(uint64_t cycles) {
 
 void Mpeg2Video::decodePacket(std::span<const uint8_t> ts) {
   if (!dec_->d) return;
+  bytesOut_ += payloadBytes(ts);
   const bool start = ts[1] & 0x40;
   const unsigned afc = (ts[3] >> 4) & 3;
   size_t at = 4;
@@ -63,7 +95,12 @@ void Mpeg2Video::decodePacket(std::span<const uint8_t> ts) {
         if (pesHeader_[0] || pesHeader_[1] || pesHeader_[2] != 1 || (pesHeader_[3] & 0xf0) != 0xe0) { pesHeaderLeft_ = 0; ++errors_; return; }   // not a video PES
         pesHeaderLeft_ = pesHeader_[8];
         if (!pesHeaderLeft_) inPes_ = true;
-      } else if (pesHeader_.size() > 9 && !pesHeaderLeft_) inPes_ = true;
+      } else if (pesHeader_.size() > 9 && !pesHeaderLeft_) {
+        inPes_ = true;
+        const auto& h = pesHeader_;   // PTS (ISO/IEC 13818-1 2.4.3.6) belongs to the first picture that starts in this PES packet
+        if ((h[7] & 0x80) && h.size() >= 14)
+          mpeg2_tag_picture(dec_->d, uint32_t(h[9] >> 1 & 7) << 30 | uint32_t(h[10]) << 22 | uint32_t(h[11] >> 1) << 15 | uint32_t(h[12]) << 7 | h[13] >> 1, 1);
+      }
     }
   }
   if (inPes_ && n) feedEs(p, n);
@@ -93,6 +130,10 @@ void Mpeg2Video::takeDisplay() {
   std::memcpy(v_.data(), info->display_fbuf->buf[2], v_.size());
   lumaStride_ = stride;
   if (s->frame_period) framePeriod_ = s->frame_period;
+  progressive_ = s->flags & SEQ_FLAG_PROGRESSIVE_SEQUENCE;
+  if (s->pixel_width && s->pixel_height) { pixelWidth_ = s->pixel_width; pixelHeight_ = s->pixel_height; }
+  if (info->display_picture && (info->display_picture->flags & PIC_FLAG_TAGS) && info->display_picture->tag2) shownPts_ = info->display_picture->tag;
+  else shownPts_ += framePeriod_ / 300;   // no time stamp of its own: one picture later than the previous one
   ++serial_; ++decodedSerial_;
 }
 

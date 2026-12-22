@@ -33,7 +33,7 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
     // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
     "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
-    "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
+    "--exploratory-copro-dump-start", "--diagnostic-copro-watch-pc", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
     // Side-core scheduling ratios: re-applied after the restore, exactly like --or1k-dispatch-divider.
@@ -97,6 +97,8 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryAudioDsp = true;
       else if (a == "--exploratory-output-gain")
         o.exploratoryOutputGain = true;
+      else if (a == "--exploratory-file-audio")
+        o.exploratoryFileAudio = true;
       else if (a == "--exploratory-source-sound")
         o.exploratorySourceSound = true;
       else if (a == "--diagnostic-audio-idma-dump")
@@ -154,6 +156,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-copro")o.exploratoryCopro=true;
       else if (a == "--exploratory-copro-seq"){o.exploratoryCoproSeqLo=uint32_t(std::stoul(value(i),nullptr,0));o.exploratoryCoproSeqHi=uint32_t(std::stoul(value(i),nullptr,0));}
       else if (a == "--exploratory-copro-capture")o.exploratoryCoproCapture=uint32_t(std::stoul(value(i),nullptr,0));
+      else if (a == "--diagnostic-copro-watch-pc"){std::stringstream l(value(i));for(std::string t;std::getline(l,t,',');)o.diagnosticCoproWatchPc.push_back(uint32_t(std::stoul(t,nullptr,16)));}
       else if (a == "--exploratory-copro-watch")o.exploratoryCoproWatch=uint32_t(std::stoul(value(i),nullptr,0));
       else if (a == "--exploratory-ge-yuv-stretch")o.exploratoryGeYuvStretch=true;
       else if (a == "--exploratory-bdma-crc-miu")o.exploratoryBdmaCrcMiu=true;
@@ -190,6 +193,9 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--diagnostic-riu-zero-unknown-reads")o.exploratoryRiuZeroUnknown=true;
       else if (a == "--exploratory-copro-jpd")o.exploratoryCoproJpd=true;
       else if (a == "--exploratory-copro-jpd-dump")o.exploratoryCoproJpdDump=value(i);
+      else if (a == "--exploratory-copro-media")o.exploratoryCoproMedia=true;
+      else if (a == "--exploratory-copro-uart-pace")o.exploratoryCoproUartPace=true;
+      else if (a == "--exploratory-copro-realtime")o.exploratoryCoproRealtime=true;
       else if (a == "--exploratory-copro-mips-irq")o.exploratoryCoproMipsIrq=std::stoi(value(i),nullptr,0);
       else if (a == "--exploratory-copro-dump-start")o.exploratoryCoproDumpStart=value(i);
       else if (a == "--exploratory-copro-zero-unknown-reads")o.exploratoryCoproZeroUnknown=true;
@@ -546,13 +552,18 @@ static int appMain(const std::vector<std::string> &args) {
                "--gop-history-interval-log2 N: DIAGNOSTIC: with --gop-frame-history compose the preview every 2^N dispatches (default 14; larger = much faster, coarser timeline)\n"
                "--exploratory-mvop-plane: EXPLORATORY preview only: show the MVOP-programmed framebuffer (packed YUV 4:2:2 assumed) behind the GOP layers\n"
                "--diagnostic-riu-zero-unknown-reads: LABELLED HYPOTHESIS, DIAGNOSTIC ONLY: any never-defined MIPS-visible register reads as 0 (addresses listed in the summary); invalidates strict evidence\n"
-               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline 4:2:0, scale 1/1 and 1/2); unsupported configurations stop it\n"
+               "--diagnostic-copro-watch-pc HEX,HEX: READ-ONLY; log the coprocessor registers each time one of these PCs executes (first 4000 hits, summary pc_watch_log)\n"
+               "--exploratory-copro-media: EXPLORATORY media path of the original movie player on the coprocessor: its TSP register accesses reach the board's TSP model and its H.264 decoder (HVD) is answered by a host-side model (docs/usb-movie.md)\n"
+               "--exploratory-copro-realtime: EXPLORATORY after boot the host skips the coprocessor idle loop without servicing its tick interrupt and runs busy code at 1/16 rate, so its millisecond clock stalls; with this the idle loop still takes its ticks and busy code runs 1:1 (needed for USB photo decodes: the media player cancels a job when the 300 ms heartbeat stops)\n"
+               "--exploratory-copro-uart-pace: EXPLORATORY coprocessor UART reports busy for one character time after each byte (hypothesis: UART clocked like the core); without it prints take no time and the image decoder's shared-memory version retry loop gives up early\n"
+               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline Y sampling 1x1/2x1/1x2/2x2, scale 1/1..1/8); unsupported configurations stop it\n"
                "--exploratory-copro-zero-unknown-reads: LABELLED HYPOTHESIS, unknown coprocessor registers read as 0\n"
                "--candidate-copro-riu: connect the original multimedia CPU to board RIU models with invalid-bit tracking; no blanket-zero reads\n"
                "--diagnostic-copro-boundary-stop: debugger halt when original multimedia code reaches an unresolved hardware boundary\n"
                "--exploratory-dtv-stations 'MHz|bandwidth|FILE.ts[;...]' or off: IDEAL RF HYPOTHESIS, no OFDM/ADC/timing calibration; silicon lock/TPS fields only, never FEC software state or channels\n"
                "--exploratory-dtv-audio: EXPLORATORY audio output (needs --exploratory-dtv-demod): the MPEG audio PID the ORIGINAL firmware routes to its audio decoder (TSP filter destination 10) is decoded by minimp3 and played on the host sound device; the audio DSP is not emulated, firmware volume/mute are not applied\n"
                "--exploratory-source-sound: EXPLORATORY sound for ATV and the analog inputs: the remote function source-sound=SRC[=FILE.wav|FILE.mp3|tone] (SRC atv, av1, av2, svideo, scart, ypbpr, vga; =off unplugs) sets a host sound per source; it plays only while the ORIGINAL firmware routes that source to its audio input mux and unmutes its speaker (docs/source-sound-model.md); the audio DSP is not emulated, firmware volume is not applied\n"
+               "--exploratory-file-audio: EXPLORATORY decoder DSP model for MPEG audio files (MUSIC tab): the ORIGINAL firmware copies the file into the decoder's DRAM ring and starts/pauses/stops it; the bytes are decoded by minimp3 on the host instead of the DSP program; needs --candidate-audio-idma and --candidate-miu (docs/file-audio-model.md)\n"
                "--exploratory-audio-dsp: EXPLORATORY: run the ORIGINAL firmware's own sound-effects DSP program (uploaded through IDMA port 0, needs --candidate-audio-idma) on an interpreted 24-bit ADSP-218x-style core with MStar extensions; it starts when the loader writes PM word 0 (or restarts from the uploaded program after a state load) and talks to the MIPS through the mailbox registers (E3 load ack, F3 handshake). ISA extensions, mailbox byte order and DMA completion are hypotheses (docs/audio-dsp-core.md); the decoder DSP is not run\n"
                "--exploratory-output-gain: EXPLORATORY speaker gain stage for --exploratory-dtv-audio / --exploratory-source-sound: applies the ORIGINAL firmware's own speaker volume and mute writes (1F225B18 vol1 + mute bit, 1F225B50 vol2) as attenuation, so VOL+/VOL-/MUTE are heard; the dB law (1 dB per step, 0x0C = 0 dB, 1/8 dB fraction) is inferred from the firmware's volume tables, not measured (docs/audio-dsp-core.md)\n"
                "--audio-wav FILE: write the --exploratory-dtv-audio / --exploratory-source-sound output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"

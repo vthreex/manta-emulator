@@ -4,7 +4,7 @@
 // labelled `zeroUnknownReads` hypothesis is on, in which case unknown reads return 0 and are listed in the summary.
 //
 // Modelled, with the evidence for each in docs/multimedia-copro-or1k.md:
-//  * DRAM: CP physical address == MIPS physical address (low 128 MiB), shared with the MIPS engine.
+//  * DRAM: CP physical address == MIPS physical address (MIU0 at 0, MIU1 at 0x08000000), shared with the MIPS engine.
 //  * 16550-style UART at 0x90000000 (THR text captured; LSR reports ready).
 //  * RIU window at 0xA0200000+off == MIPS RIU 0x1F200000+off. The mailbox bytes 0x6700..0x677F are the SAME storage the MIPS firmware uses.
 //  * Interrupt controller words 0x3290..0x32FF: mask words are plain storage (a cleared bit enables, as the firmware's own unmask code does);
@@ -32,10 +32,16 @@ public:
   static constexpr uint32_t kIntcBase = 0x3290u, kIntcEnd = 0x3300u;
   uint8_t* ram = nullptr;
   size_t ramSize = 0;
+  bool realtime = false;   // EXPLORATORY --exploratory-copro-realtime (see slice())
+  bool uartPace = false;   // EXPLORATORY --exploratory-copro-uart-pace: a THR write keeps LSR THRE/TEMT clear for one character time (see uartWrite)
   bool zeroUnknownReads = false;                                          // LABELLED HYPOTHESIS: unknown registers read as 0
   std::function<std::optional<uint32_t>()> geStatusRead;                    // GE command-queue status register (RIU+0x501C) as the shared GE model reports it; unset = plain latch/zero behaviour
   std::function<bool(uint32_t, uint8_t&)> mailRead;                        // shared RIU byte storage (known bytes only)
   std::function<void(uint32_t, uint8_t)> mailWrite;
+  // EXPLORATORY --exploratory-copro-media: hardware interrupt 61 (audio decoder DSP, OS vector 0x3D), index 0x20 + bit 29: status 0x32B5 and mask 0x3295,
+  // bit 5. Latched; the dispatcher clears it by writing the status word back (0xC58B8).
+  bool audioIrqPending = false;
+  void raiseAudioIrq() { if (started && !stopped) { audioIrqPending = true; updateIrq(); } }
   std::function<bool()> tspFiqPending; // candidate source47, derived only from original TSP's AEON notification FIRE bit
   // Coherent connection to the board's existing RIU devices. No value is
   // supplied unless their known-bit mask covers the complete read.
@@ -43,6 +49,10 @@ public:
   std::function<uint32_t(uint32_t,unsigned)> peripheralKnown;
   std::function<void(uint32_t,unsigned,uint32_t)> peripheralWrite;
   std::function<void(uint32_t,unsigned,uint32_t,uint32_t)> peripheralWriteKnown;
+  // EXPLORATORY --exploratory-copro-media: register blocks the original movie player on the coprocessor drives, answered by the board's
+  // existing models (TSP) or by a media model. Return false = not owned, fall through to the default behaviour.
+  std::function<bool(uint32_t,unsigned,uint32_t&)> mediaRead;
+  std::function<bool(uint32_t,unsigned,uint32_t)> mediaWrite;
   bool deferIdentityCache=false;
   std::function<uint32_t(uint32_t,unsigned)> identityObservation;
   std::function<bool(uint32_t,unsigned)> ramKnown;
@@ -72,13 +82,24 @@ public:
   uint32_t seqLo = 0, seqHi = 0;      // diagnostic: ordered access sequence (kind, address, value, pc) for peripheral addresses in [seqLo, seqHi), first 6000
   std::vector<std::array<uint32_t, 4>> seq;
   void seqNote(uint32_t a, bool write, uint32_t v) { if (seqHi && a >= seqLo && a < seqHi && seq.size() < 6000) seq.push_back({write ? 1u : 0u, a, v, cpu_.pc()}); }
+  std::vector<uint32_t> pcWatch;           // diagnostic (--diagnostic-copro-watch-pc): READ-ONLY, log r1..r8/r11/r13/r15 whenever one of these PCs executes
+  std::vector<std::string> pcWatchLog;     // first 4000 hits
+  void pcWatchHit(uint32_t pc) {
+    if (pcWatchLog.size() >= 4000) return;
+    for (uint32_t p : pcWatch) if (p == pc) {
+      std::string o = hex8(pc) + " @" + std::to_string(cpu_.instructions());
+      for (unsigned r : {1u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 13u, 15u}) o += " r" + std::to_string(r) + "=" + hex8(cpu_.reg(r));
+      pcWatchLog.push_back(std::move(o));
+      return;
+    }
+  }
   uint32_t watchAddr = 0;   // diagnostic only
-  std::vector<std::string> notes, mailLog;   // mailLog: every MIPS->CP fire and CP->MIPS reply (first 600)
-  void logMail(const std::string& m) { if (mailLog.size() < 600) mailLog.push_back(m); }
+  std::vector<std::string> notes, mailLog;   // mailLog: every MIPS->CP fire and CP->MIPS reply (first 6000)
+  void logMail(const std::string& m) { if (mailLog.size() < 6000) mailLog.push_back(m); }
   std::string mailDesc(uint32_t base) {
     std::string o;
     for (uint32_t k : {1u, 4u, 5u}) { uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += (k == 1 ? "cls=" : k == 4 ? " cmd=" : " n=") + hex8(v).substr(6); }
-    o += " p="; for (uint32_t k = 8; k < 28; k += 2) { uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += hex8(v).substr(6); }
+    o += " p="; for (uint32_t k = 8; k < 32; ++k) { if (k & 2) continue; uint8_t v = 0; mailRead && mailRead(0x1f200000u + base + k, v); o += hex8(v).substr(6); }
     return o;
   }
   void note(const std::string& m) { if (notes.size() < 64) notes.push_back(m); }
@@ -100,6 +121,7 @@ public:
     if(trackUnknown)cpu_.beforeInstruction=[this](uint32_t,uint32_t word){
       inInstruction_=true;observations_.begin(word,[this](unsigned r){return cpu_.reg(r);},(cpu_.sr()&Or1k::kF)!=0);
     };
+    else if (!pcWatch.empty()) cpu_.beforeInstruction = [this](uint32_t pc, uint32_t) { pcWatchHit(pc); };
     else cpu_.beforeInstruction={};
   }
   void serialize(snap::Ar& a) {   // snapshot state of the running coprocessor (DRAM is in the machine's own section)
@@ -113,6 +135,7 @@ public:
   void start(uint32_t entry = 0x100) {   // 0x100 is the architectural OpenRISC reset vector
     rebind();
     cpu_.reset(entry);
+    uartBusyUntil_ = 0;   // counted in instructions since the reset
     intc_.fill(0); intcKnown_.fill(0); latch.clear(); dlab_ = 0; irqLine2_ = false;
     ++starts;
     started = true;
@@ -166,7 +189,20 @@ public:
   }
   uint64_t instructions() const { return cpu_.instructions(); }
   uint32_t pc() const { return cpu_.pc(); }
-  void advanceTimer(uint32_t n) { if (started && !stopped) cpu_.advanceTimer(n); }
+  // One host service slice: the MIPS has run 0x4000 more instructions. Default (host speed policy, unchanged): after boot the idle loop
+  // (0x806bc..0x807fc, no mailbox interrupt) only has its timer advanced and busy code runs at 1/16 rate. While the idle loop is skipped no
+  // tick interrupt is serviced, so the coprocessor's millisecond clock stands still and its OS timeouts and 300 ms media heartbeat never fire.
+  // EXPLORATORY --exploratory-copro-realtime: the idle loop runs 0x400 instructions per slice (enough to take the tick interrupt) and the
+  // rest of the slice is added to the timer, and busy code runs 1:1 with the MIPS, so coprocessor time follows MIPS time.
+  void slice(bool postBoot) {
+    const uint32_t p = cpu_.pc();
+    const bool idle = postBoot && !irqLine2() && p >= 0x806bcu && p <= 0x807fcu;
+    if (realtime) { if (idle) { run(0x400); advanceTimer(0x4000 - 0x400); } else run(0x4000); return; }
+    if (idle) advanceTimer(0x4000); else run(postBoot ? 0x400 : 0x4000);
+  }
+  void advanceTimer(uint32_t n) { if (started && !stopped) { cpu_.advanceTimer(n); skippedCycles_ += n; } }
+  // Core clock as the coprocessor sees it: executed instructions plus cycles the host skipped (idle sleep, --exploratory-copro-throttle-time).
+  uint64_t clock() const { return cpu_.instructions() + skippedCycles_; }
   bool irqLine2() const { return irqLine2_; }
   uint64_t intcWrites() const { return intcWrites_; }
   std::pair<uint16_t,uint16_t> observedMaskWord(uint32_t off)const{
@@ -183,7 +219,8 @@ private:
   std::array<uint32_t, 64> ring_{};
   uint64_t ringPos_ = 0;
   uint32_t watchLast_ = 0;
-  uint32_t dlab_ = 0;
+  uint32_t dlab_ = 0, uartDivisor_ = 0;
+  uint64_t uartBusyUntil_ = 0, skippedCycles_ = 0;
   Or1kObservations observations_;
   bool inInstruction_=false;
   uint32_t lastReadMask_=0xffffffffu;
@@ -206,6 +243,7 @@ private:
   void stop(const std::string& why) {
     stopped = true;
     stopReason = why;
+    if (notes.size() < 256) notes.push_back("stopped at cp instr " + std::to_string(cpu_.instructions()) + ": " + why);   // kept when a later guest reset clears stopReason
     if (event) event("copro_stop", cpu_.pc(), 4, uint32_t(cpu_.instructions()), why);
   }
   [[noreturn]] void fail(const char* what, uint32_t a, unsigned n) {
@@ -240,18 +278,19 @@ private:
       const bool known=trackUnknown?(intcBitKnown_[index]&0x80)!=0:intcKnown_[index]!=0;
       tspLevel=tspFiqPending() && known && !(intc_[index]&0x80);
     }
-    const bool level=mailboxLevel || tspLevel;
+    const bool audioLevel=audioIrqPending && intcKnown_[0x3295-kIntcBase] && !(intc_[0x3295-kIntcBase]&0x20);
+    const bool level=mailboxLevel || tspLevel || audioLevel;
     if (mailboxLevel && !irqLine2_) ++mailboxIrqs;
     irqLine2_ = level;
     cpu_.setLevel(2, level);
   }
-  // ASSUMPTION (labelled): 0x80000000..0x87FFFFFF is a cached alias of the same DRAM (KSEG0-style); the shared-memory structures the MIPS firmware
+  // ASSUMPTION (labelled): 0x80000000..0x8FFFFFFF is a cached alias of the same DRAM (KSEG0-style; MIU1 at 0x88000000); the shared-memory structures the MIPS firmware
   // publishes (e.g. the ImageDecoder version block at 0x808AC0F0) are addressed that way by the coprocessor firmware.
   // ASSUMPTION (labelled, Blaupunkt OKbin 2026-12-05): the RIU register base the MIPS side hands the coprocessor firmware is the MIPS KSEG1 view 0xBF200000
   // (MDrv_MMIO_GetBASE); the coprocessor uses it as is, so 0xBF200000.. must reach the same registers as its own 0xA0200000 window.
   static uint32_t unalias(uint32_t a) {
     if (a >= 0xBF200000u && a < 0xBF300000u) return a - 0xBF200000u + kWindow;
-    return (a >= 0x80000000u && a < 0x88000000u) ? a - 0x80000000u : a;
+    return (a >= 0x80000000u && a < 0x90000000u) ? a - 0x80000000u : a;
   }
   uint32_t busRead(uint32_t a, unsigned n) {
     a = unalias(a);
@@ -277,10 +316,11 @@ private:
       std::memcpy(&v, ram + a, n);
       return v;
     }
-    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? 0x60u : (a & 7) == 2 ? 0x01u : 0u;
+    if (a >= 0x90000000u && a < 0x90000008u) return (a & 7) == 5 ? (uartPace && clock() < uartBusyUntil_ ? 0x00u : 0x60u) : (a & 7) == 2 ? 0x01u : 0u;
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow, v = 0;
       if (jpdEnabled && jpd.owns(off, n)) { v = jpd.read(off, n); ioNote(a, false, v); return v; }
+      if (mediaRead && mediaRead(off, n, v)) { ioNote(a, false, v); return v; }
       if (off >= kMailBase && off + n <= kMailEnd) {
         lastReadMask_=0;lastReadOrigin_=0x1f200000u+off;
         for (unsigned i = 0; i < n; ++i) {
@@ -303,6 +343,7 @@ private:
             // Mailbox113 and, only when attached, original TSP source47.
             uint8_t b = (o == 0x32BC && pending113()) ? 2 : 0;
             if(o==0x32b1 && tspFiqPending && tspFiqPending())b|=0x80;
+            if(o==0x32b5 && audioIrqPending)b|=0x20;
             // With the connected RIU fabric, pending status is derived from
             // the configured device sources. Other devices have no wired CP
             // interrupt output; this is a bounded fabric, not a read-zero
@@ -383,12 +424,20 @@ private:
     }
     if (a >= 0x90000000u && a < 0x90000008u) {   // 16550: LCR bit 7 (DLAB) redirects offset 0/1 to the divisor latch
       if ((a & 7) == 3) dlab_ = v & 0x80;
-      else if ((a & 7) == 0 && !dlab_) uart.push_back(char(v));
+      else if ((a & 7) <= 1 && dlab_) uartDivisor_ = (a & 7) ? (uartDivisor_ & 0xffu) | (v & 0xffu) << 8 : (uartDivisor_ & 0xff00u) | (v & 0xffu);
+      else if ((a & 7) == 0 && !dlab_) {
+        uart.push_back(char(v));
+        // HYPOTHESIS (--exploratory-copro-uart-pace): the UART is clocked like the core (one instruction per clock), so a 10-bit character
+        // takes 16 x divisor x 10 instructions. Without it, prints finish instantly and the decoder's printing retry loops (e.g. the 16-try
+        // shared-memory version check at 0x73b0) end before the MIPS has published what they wait for.
+        if (uartPace) uartBusyUntil_ = clock() + 160ull * (uartDivisor_ ? uartDivisor_ : 1u);
+      }
       return;
     }
     if (a >= kWindow && a < kWindow + kWindowSize) {
       uint32_t off = a - kWindow;
       if (jpdEnabled && jpd.owns(off, n)) { ioNote(a, true, v); jpd.write(off, n, v); return; }
+      if (mediaWrite && mediaWrite(off, n, v)) { ioNote(a, true, v); return; }
       if (off >= kMailBase && off + n <= kMailEnd) {
         for (unsigned i = 0; i < n; ++i) if (mailWrite) mailWrite(0x1f200000u + off + i, uint8_t(v >> (8 * i)));
         if (off == 0x6720 && (v & 1) && onReply) onReply();
@@ -399,6 +448,7 @@ private:
       }
       if (off >= kIntcBase && off + n <= kIntcEnd) {
         ++intcWrites_;
+        if (audioIrqPending && off<=0x32b5 && off+n>0x32b5 && (v>>(8*(0x32b5-off))&0x20)) { audioIrqPending=false; updateIrq(); }
         if (isStatus(off)) return;   // status write semantics unverified: ignored (the only modelled source is level-derived)
         for (unsigned i = 0; i < n; ++i) { const auto mask=uint8_t(known>>(8*i));intc_[off + i - kIntcBase] = uint8_t(v >> (8 * i)); intcKnown_[off + i - kIntcBase] = mask==255;intcBitKnown_[off+i-kIntcBase]=mask; }
         updateIrq();

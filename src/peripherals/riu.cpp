@@ -950,7 +950,7 @@ uint32_t Riu::get(uint32_t a, unsigned n) const {
   if(g_readHist.on && a<=0x1f206a01 && a+n>0x1f206a01 && atvLockedStation()>=0) ++g_readHist.m[0x0f000000u|a];
   if(g_readHist.on && a<=0x1f206a01 && a+n>0x1f206a01) ++g_readHist.m[0x0e000000u|(unsigned(atvTunedMHz()*4+4)&0xffff)|(unsigned(atvStations.size())<<16)];
   if(candidateTsp && a==0x1f202afc && n==2)
-    return tsp_.known()?((0xa5a5u&~TspQueue::countStatusMask)|tsp_.status()):0xa5a5;
+    return tsp_.known()?((0xa5a5u&~TspQueue::countStatusMask)|(tspFileInPacket?tspFileIn.status():tsp_.status())):0xa5a5;
   if(candidateGe && ge_.initialized() && a==0x1f20501c && n==2)
     return (0xa5a5u&~GeQueue::statusKnown)|ge_.status();
   if(candidateGe && a==0x1f2050c8 && n==2)return ge_.completedTag().value_or(0xa5a5);
@@ -1491,6 +1491,8 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
     // The PM IR FIFO model owns EMPTY (bit 1) and RPT (bit 0) of status byte 1F007B59. The blanket zero must not override them: a forced 0 there reads as
     // "FIFO not empty", so every 108 ms IR poll popped a phantom raw 00 key, which closed any open menu page.
     if (candidatePmIrFifo_ && a <= 0x1f007b59 && uint64_t(a) + n > 0x1f007b59) { unsigned sh = 8 * (0x1f007b59 - a), kb = knownBits(0x1f007b59, 1) & 3; zv = (zv & ~(kb << sh)) | (v & (kb << sh)); }
+    // The file-input queue model owns the count/full/empty bits: a forced 0 reads as "idle", so the player overruns the queue.
+    if (tspFileInPacket && a == 0x1f202afc && n == 2) zv = v & kbAll;
     if (auto reg = usbLineStateRegister(a, n, &lineValue)) { zv &= ~(0xc0u << (8 * (reg - a))); zv |= lineValue << (8 * (reg - a)); }   // the guest-powered-PHY line-state hypotheses still apply
     if(zeroUnknownKeepsKnown && mayHaveHypothesis(a,n))for(const auto& h:hypothesisBits_)   // unverified firmware: explicit --exploratory-mmio-bits hypotheses still decide the bits they name (the rest of the word stays the blanket zero)
       if(a<=h.address && uint64_t(a)+n>h.address && hypothesisApplies(h)){auto sh=8*(h.address-a);zv=(zv&~(uint32_t(h.mask)<<sh))|(uint32_t(h.value)<<sh);}
@@ -1504,6 +1506,17 @@ uint32_t Riu::read(uint32_t a, unsigned n, uint32_t pc, uint32_t mask, uint64_t 
   }
   if (!fastMmio) event("read", a, n, v, "write latch only; hardware side effects unverified");
   return v;
+}
+// EXPLORATORY file input: moves queued blocks at the assumed input rate while the decoders have room.
+void Riu::tspFileInService(uint64_t cycles) {
+  while(tspFileIn.due(cycles) && (!tspFileInRoom || tspFileInRoom())) {
+    const auto [address,size,stride]=tspFileIn.queue.front();
+    std::vector<uint8_t> data;data.reserve(size);
+    for(uint32_t at=0;at<size;at+=0x4000){auto part=dramRead(address+at,std::min<uint32_t>(0x4000,size-at));data.insert(data.end(),part.begin(),part.end());}
+    if(data.size()!=size)throw std::runtime_error("TSP file-in source unavailable");
+    tspFileIn.queue.pop_front();
+    tspFileIn.block(data,stride,tspFileInPacket);
+  }
 }
 void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, uint64_t tick) {
   if(exploratoryAudioDsp)advanceAudioDsp(tick);
@@ -1705,10 +1718,12 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       const auto committed=port.writeAddress();
       if(port.data(offset-4,uint8_t(v)) && exploratoryAudioDsp && base==0x1f225a00 && committed && *committed==0)seDspBootPending_=true;
       if(port.writeAddress()!=committed)event("audio_idma_word_upload",a,3,v,"original four byte-port phases committed one 24-bit word; no DSP execution or readiness");
-    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)))){
+    }else if(offset==0 && n==1 && port.command(uint8_t(v),uint8_t(knownBits(a,n)),
+        decDspMemory && base==0x1f225c00 && port.readAddress()?decDspMemory(*port.readAddress()):std::nullopt)){
       event("audio_idma_read_request",a,n,v,"original request copied addressed uploaded word to readback lanes; unwritten data remains unknown");
     }
   }
+  if(decDspWrite && a>=0x1f225c00 && a<0x1f225e00)decDspWrite(a-0x1f225c00,n);
   if(candidateAvdMcuProgram && (a==0x1f2068c1 || a==0x1f2068c5 || a==0x1f2068c8 || a==0x1f2068c9 || a==0x1f2068d8)){
     if(n!=1)throw std::runtime_error("AVD MCU programming requires byte access");
     auto cursor=avdMcuProgram_.cursor();
@@ -1863,6 +1878,10 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         throw std::runtime_error("TSP indirect command unsupported; no borrowed Titania3 opcode response");
       if(!tsp_.known() || tsp_.held())throw std::runtime_error("TSP indirect access before known experimental reset release");
       auto target=tspSelectedTarget();
+      if(stcRunning && command==0x21 && (target==0x420488 || target==0x420490)) {
+        const uint64_t ticks=stc(tick);const auto word=uint32_t(target==0x420488?ticks:(ticks>>32)&1);
+        for(unsigned i=0;i<4;++i)bytes_[tspPayloadKey(target,i)]={uint8_t(word>>(8*i)),255};
+      }
       std::optional<OrWord> packetRead;
       if(candidateTspPackets && command==0x21)packetRead=tspTransport.read(target/2);
       for(unsigned lane=0;lane<4;++lane) {
@@ -1873,6 +1892,10 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
           else{auto it=bytes_.find(key);bytes_[port]=it==bytes_.end()?RiuByte{}:it->second;}
         } else bytes_[key]=bytes_[port];
       }
+      if(stcRunning && command==0x23 && (target==0x420488 || target==0x420490)) {
+        const uint64_t now=stc(tick),word=tspRawWord(target/2).value;
+        stcBase_=target==0x420488?(now&~0xffffffffull)|word:(now&0xffffffffull)|(word&1)<<32;stcSetAt_=tick;
+      }
       if(candidateTspPackets && command==0x23)tspTransport.write(target/2,tspRawWord(target/2));
       if(command==0x21){tspReadTarget_=target;++tspIndirectReads_;}
       else ++tspIndirectWrites_;
@@ -1882,14 +1905,28 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
     }
     if(a==0x1f202be8 && tsp_.control(uint16_t(v),uint16_t(knownBits(a,2))))
       event("exploratory_tsp_reset",a,n,v,"HYPOTHETICAL active-low engine control bit1 reset coupling; queue emptied by original reset write, not by status reads");
-    if(a==0x1f202bfc && tsp_.commandReset(uint16_t(v),uint16_t(knownBits(a,2))))
+    if(a==0x1f202bfc && tsp_.commandReset(uint16_t(v),uint16_t(knownBits(a,2)))) {
+      tspFileIn.reset();
       event("tsp_cmdq_reset",a,n,v,"original HAL command-queue reset bit11 asserted; pending work discarded by reset, not completed");
+    }
     if(a==0x1f202af8 && (knownBits(a,2)&1) && (v&1)) {
       auto address=get(0x1f202ae8,2)|(get(0x1f202aec,2)<<16);
       auto size=get(0x1f202af0,2)|(get(0x1f202af4,2)<<16);
       if((knownBits(0x1f202ae8,2)|(knownBits(0x1f202aec,2)<<16))!=0xffffffffu ||
          (knownBits(0x1f202af0,2)|(knownBits(0x1f202af4,2)<<16))!=0xffffffffu)
         throw std::runtime_error("TSP file-in descriptor contains unknown bits");
+      if(tspFileInPacket) {   // EXPLORATORY file input: blocks wait in the command queue until the decoders have room; the player reads the queue count (0x83360, 0x8B214)
+        if(!tsp_.known() || tsp_.held() || !dramRead || !size || address>=0x10000000u || size>0x10000000u-address)
+          throw std::runtime_error("TSP file-in block outside DRAM or before the TSP reset was released");
+        const unsigned stride=(knownBits(0x1f202b14,1)&1) && (get(0x1f202b14,1)&1)?get(0x1f202c20,1)+1:188;
+        if(stride<188)throw std::runtime_error("TSP file-in packet size below 188 bytes");
+        if(tspFileIn.queue.size()<TspQueue::capacity)tspFileIn.queue.push_back({address,size,stride});
+        else { ++tspFileIn.refused; event("tsp_filein_refused",address,stride,size,"command queue full: block lost, hardware behaviour unknown"); }
+        put(0x1f202af8,2,v&~1u);
+        event("tsp_filein_block",address,stride,size,"EXPLORATORY file input: packets go through the guest's PID filters");
+        tspFileInService(tick);
+        return;
+      }
       tsp_.submit({address,size,uint16_t(v),tick});
       event("tsp_filein_submit",address,4,size,"guest descriptor retained pending; TS DMA/demux execution unsupported");
       tsp_.execute(tick);
@@ -2046,7 +2083,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
       GeBitBlt plan;
       try{
         plan=GeBitBlt::decode(uint16_t(v),[&](unsigned index){auto address=0x1f205000+4*index;
-          return geRegPair(address);},exploratoryGeYuvStretch,exploratoryGeHeight5Full);
+          return geRegPair(address);},exploratoryGeYuvStretch,exploratoryGeHeight5Full,exploratoryGePitchWrap);
       }catch(const std::exception& error){
         // Observation only: the exact exception text is a tested contract; the register file travels in the summary.
         guardedStretchDetail_=std::string("plain-BitBlt decode refused (cmd ")+std::to_string(unsigned(v&0xffff))+"): "+error.what()+(copyRefusal_.empty()?"":"; exploratory blend-copy refused: "+copyRefusal_)+"; GE registers (index=value):";
@@ -2061,7 +2098,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         throw;
       }
       raster=[this,plan]{
-        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;
+        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;if(plan.wrapped)++geBitBltPitchWraps;
         auto count=plan.empty?0u:(plan.right-plan.left+1)*(plan.bottom-plan.top+1);
         geBitBltPixels+=count;
         event("ge_bitblt_retired",plan.destination,plan.pitch,count,

@@ -10,7 +10,6 @@
 namespace manta {
 namespace {
 constexpr uint64_t kClock = 312000000;                    // virtual timebase (the MVD video model uses the same)
-constexpr size_t kMaxQueued = 384;                        // ~70 KB of transport packets: about 3 s of 192 kbit/s MP2
 constexpr size_t kRingFrames = MpegAudio::kOutRate / 2;   // host latency cap: 0.5 s
 constexpr size_t kSyncBytes = 2 * 1728 + 8;               // two maximum-size Layer II frames: the decoder accepts a frame only when the next sync word is in the buffer
 constexpr uint8_t kResync = 0x00;                         // stored in place of the 0x47 sync byte: this packet starts a new run of the stream
@@ -32,8 +31,8 @@ void MpegAudio::feedPacket(std::span<const uint8_t> ts) {
   if (ts.size() != 188 || ts[0] != 0x47) return;
   // The aerial input runs faster than the stream's own bit rate (a short clip looping): when the queue is full, refuse input and resume
   // at the next packet that starts a PES packet once half of the queue has been played (the policy of the MVD video model).
-  if (queue_.size() >= kMaxQueued) { ++dropped_; pendingResync_ = true; return; }
-  if (pendingResync_ && (!(ts[1] & 0x40) || queue_.size() > kMaxQueued / 2)) { ++dropped_; return; }
+  if (queue_.size() >= maxQueued_) { ++dropped_; pendingResync_ = true; return; }
+  if (pendingResync_ && (!(ts[1] & 0x40) || queue_.size() > maxQueued_ / 2)) { ++dropped_; return; }
   std::array<uint8_t, 188> p; std::copy(ts.begin(), ts.end(), p.begin());
   if (pendingResync_) { p[0] = kResync; pendingResync_ = false; }
   queue_.push_back(p);

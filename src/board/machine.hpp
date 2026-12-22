@@ -1,6 +1,7 @@
 #pragma once
 #include "video/mpeg2_video.hpp"
 #include "audio/mpeg_audio.hpp"
+#include "audio/file_audio.hpp"
 #include "audio/source_sound.hpp"
 #include "video/input_picture.hpp"
 #include <chrono>
@@ -15,6 +16,9 @@
 #include "cpu/engine.hpp"
 #include "peripherals/riu.hpp"
 #include "peripherals/copro.hpp"
+#include "peripherals/hvd.hpp"
+#include "peripherals/copro_media.hpp"
+#include "peripherals/mvd_copro.hpp"
 #include "storage/flash.hpp"
 #include "board/unknown_observations.hpp"
 #include "board/preserved_bits.hpp"
@@ -103,8 +107,12 @@ struct Options {
   bool exploratoryCopro=false;          // EXPLORATORY: run the original resource-61 multimedia coprocessor image (OpenRISC, peripherals/copro.hpp) once the guest releases it
   uint32_t exploratoryCoproSeqLo=0, exploratoryCoproSeqHi=0;   // diagnostic: ordered coprocessor access sequence for this RIU-window range
   uint32_t exploratoryCoproCapture=0;    // diagnostic: capture the value sequence written by the coprocessor to this RIU-window address
+  std::vector<uint32_t> diagnosticCoproWatchPc;   // diagnostic, read-only: log coprocessor registers when these PCs execute
   uint32_t exploratoryCoproWatch=0;      // diagnostic: report writes to this coprocessor-DRAM word
   std::string exploratoryCoproDumpStart; // write DRAM and the mailbox bytes to FILE / FILE.mail when the coprocessor is released (offline harness input)
+  bool exploratoryCoproMedia=false;      // EXPLORATORY: the coprocessor's movie player reaches the TSP model and the media decoder model
+  bool exploratoryCoproRealtime=false;   // EXPLORATORY: post-boot coprocessor keeps its tick interrupt and runs 1:1 (Copro::slice)
+  bool exploratoryCoproUartPace=false;   // EXPLORATORY: coprocessor UART TX takes one character time (16 x divisor x 10 core instructions, hypothesis)
   int exploratoryCoproMipsIrq=-1;       // EXPLORATORY: hardware interrupt index (FIQ bank 1/3: 32..63, 96..127) raised toward the MIPS when the coprocessor fires its reply mailbox; -1 = none
   bool exploratoryGeYuvStretch=false;   // EXPLORATORY: nearest stretch for packed YUV422 (GE format 0xE -> 0xE); needs --exploratory-ge-uniform-stretch
   bool exploratoryBdmaCrcMiu=false;     // EXPLORATORY: BDMA CRC32 with a DRAM source (mode 0x330, inferred)
@@ -116,6 +124,7 @@ struct Options {
   bool exploratoryDtvAudio = false;    // EXPLORATORY: decode the MPEG audio PID the firmware routes to its audio decoder (src/audio/mpeg_audio.hpp); output only
   bool exploratoryAudioDsp = false;   // EXPLORATORY: run the firmware's own SE audio DSP program on the interpreted core (src/audio/mstar_dsp.hpp); needs --candidate-audio-idma
   bool exploratoryOutputGain = false;  // EXPLORATORY: apply the firmware's speaker volume/mute (1F225B18/1F225B50) to the audio output models (src/audio/output_gain.hpp)
+  bool exploratoryFileAudio = false;   // EXPLORATORY: decoder DSP model for MPEG audio files, the MUSIC tab (src/audio/file_audio.hpp)
   bool exploratorySourceSound = false; // EXPLORATORY: play a host sound for the source the firmware selects and unmutes (src/audio/source_sound.hpp); output only
   std::string audioIdmaDump;           // diagnostic: write each audio IDMA port's uploaded words (addr16 + 3 bytes LE) to PREFIX-port-N.bin
   std::string audioWav;                // output: write the EXPLORATORY DTV / source sound (48 kHz stereo) to this WAV file
@@ -265,8 +274,14 @@ class Msd309Machine {
   Options options_;
   VirtualTime virtualTime_;
   Copro copro_;
+  mutable uint64_t movieShown_ = 0;
+  Hvd coproHvd_;                         // EXPLORATORY --exploratory-copro-media: H.264 decoder of the movie player
+  CoproMedia coproMedia_;                // EXPLORATORY --exploratory-copro-media
+  MvdCopro mvdCopro_;   // EXPLORATORY MPEG-2 decoder commands of the movie player
   void startCopro(uint32_t riuAddress);
   void attachCopro();
+  bool coproMediaRead(uint32_t off, unsigned n, uint32_t& v);    // EXPLORATORY --exploratory-copro-media
+  bool coproMediaWrite(uint32_t off, unsigned n, uint32_t v);
   void wireUsbBus();
   mutable InputPicture inputPicture_;
   mutable std::vector<uint32_t> processedPicture_;   // inputPicture_ after the firmware-programmed colour pipeline (cache)
@@ -279,12 +294,20 @@ class Msd309Machine {
   Options::GopSurface currentGopSurface() const;   // register-driven mode: address, height and pitch follow the firmware's GOP window 4 registers
   void setDtvMuxes(const std::string& spec);
   void mvdCommand(uint8_t cmd);   // EXPLORATORY MVD command responder
+  std::pair<bool, bool> tspDecoderRoute(uint32_t pid) const;
+  void onMoviePacket(std::span<const uint8_t> ts);   // EXPLORATORY --exploratory-copro-media: TSP file input
+  void movieTick();
+  bool movieAudio_ = false;
+  uint64_t movieSerial() const;
+  InputPicture moviePicture() const;
   void mvdTick();                 // EXPLORATORY MVD "frame shown" interrupt while a DTV multiplex plays
   std::unique_ptr<Mpeg2Video> dtvVideo_; mutable uint64_t dtvVideoShown_ = 0; uint32_t dtvVideoPid_ = 0x1fff;   // EXPLORATORY MVD output model (src/video/mpeg2_video.hpp)
   void onDtvPacket(std::span<const uint8_t> ts);
   std::unique_ptr<MpegAudio> dtvAudio_; uint32_t dtvAudioPid_ = 0x1fff; std::string dtvAudioFormat_; uint64_t dtvAudioFormatFrames_ = 0;   // EXPLORATORY MAD output model (src/audio/mpeg_audio.hpp)
   struct WavOut; std::unique_ptr<WavOut> wav_;
   std::unique_ptr<SourceSound> sourceSound_;   // EXPLORATORY source sound (src/audio/source_sound.hpp); source-sound=SRC[=FILE|tone|off]
+  std::unique_ptr<FileAudio> fileAudio_; uint64_t fileAudioReported_ = 0;   // EXPLORATORY decoder DSP file playback (src/audio/file_audio.hpp)
+  void serviceFileAudio();
   std::vector<int16_t> audioMix_;              // host read scratch (audioRead)
   std::string audibleSource() const;          // the source the firmware has routed to its unmuted speaker ("" = none); docs/source-sound-model.md
   std::string soundSource() const;            // the source routed to the audio input mux, muted or not ("" = not identified)
@@ -458,7 +481,7 @@ public:
   ~Msd309Machine();
   MpegAudio* dtvAudio() { return dtvAudio_.get(); }   // EXPLORATORY DTV audio output (null unless --exploratory-dtv-audio); host backends read() from it
   SourceSound* sourceSound() { return sourceSound_.get(); }   // EXPLORATORY source sound (null unless --exploratory-source-sound)
-  bool hasAudioOutput() const { return dtvAudio_ || sourceSound_; }
+  bool hasAudioOutput() const { return dtvAudio_ || sourceSound_ || fileAudio_; }
   void setAudioHost(bool output, bool pace);   // a host backend starts (or stops) reading: keep PCM for audioRead(), pace the producer to it
   size_t audioRead(int16_t* stereo, size_t frames);   // host side: every EXPLORATORY sound output mixed, 48 kHz stereo int16; returns frames written
   int run();
