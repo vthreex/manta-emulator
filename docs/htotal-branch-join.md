@@ -1,5 +1,8 @@
 # HTotal comparison: guarded diagnostic branch join, AVD no-sync hypothesis, and what they show
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `759991f`. Everything here is **opt-in, diagnostic and labelled**; none
 of it is enabled in strict or normal connected execution, and none of it is
 authentic television boot progress. The strict production path is unchanged:

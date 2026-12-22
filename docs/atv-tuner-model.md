@@ -1,4 +1,4 @@
-# ATV tuner and station model (EXPLORATORY, work in progress)
+# ATV tuner and station model (EXPLORATORY)
 
 Options: `--exploratory-pll-tuner` (PLL tuner slave on the tuner I2C bus), `--exploratory-atv-stations MHZ[=PICTURE.bmp][@LEVEL],...` or the
 remote function `atv-stations=...` (runtime, not snapshot state). Diagnostics: `MANTA_I2C_LOG=1` (I2C bytes + tuner frames), `MANTA_READ_HIST=1`

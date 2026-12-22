@@ -1,5 +1,8 @@
 # Manta revision, DVB-T MCU and CI continuation
 
+> **Dated research log (from 2026-10-13).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues the **existing** emulator from `ddb1081`. It has **no original OSD frame, enabled framebuffer, or GE raster draw** yet. The furthest original execution below uses explicitly exploratory input and reset assumptions; it does not establish the real board's reset values.
 
 | Observation | Original guest result |

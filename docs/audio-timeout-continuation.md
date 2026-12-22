@@ -1,5 +1,8 @@
 # Original audio failure-path investigation
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This builds on `cf50f68`; the original firmware and all CPU engines remain
 unchanged. DSP2 logical register `2D5A` maps to `BF225AB4`. Original caller
 `804F79D8` loads type `60`, reads that byte through `804FB800/804F905C`, and

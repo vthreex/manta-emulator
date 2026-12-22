@@ -1,5 +1,8 @@
 # Original MCU mailbox execution and second programming port
 
+> **Dated research log (from 2026-10-13).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continuation preserves the existing MIPS, OpenRISC and 8051 cores. The
 stock flash is unchanged. It does not demonstrate an OSD frame.
 

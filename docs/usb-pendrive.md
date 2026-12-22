@@ -3,6 +3,10 @@
 EXPLORATORY and opt-in. Strict mode is unchanged (the option is off by default and nothing here runs without it). Everything below that is not
 read from the original firmware is a labelled assumption, **not** a Titania4/MSD309 measurement.
 
+**What works now (1.5.0):** browsing, TEXT, photos (baseline JPEG), mp3 music, H.264 and MPEG-2 movies, DTV recordings, software update, folder sticks and
+eject. Photos, movies and recordings need the coprocessor options, which the desktop app passes; the browser build does not, and the Android app has no way
+to plug in a stick. Sections below are in the order the work was done. Related: [usb-movie.md](usb-movie.md), [file-audio-model.md](file-audio-model.md), [pvr-record.md](pvr-record.md).
+
 ## What the original driver tells us (static + dynamic evidence)
 
 * Port 0 register bases come from the table at `0x80658000` (initialised data): UHC `BF204800`, UTMI `BF207500`, USBC `BF200E00`
@@ -52,8 +56,7 @@ media player changes from "No Device" to **"USB 2.0"** with PHOTO / MUSIC / MOVI
 
 * Reset values of the MStar UHC extension registers, the port-reset duration, high-speed signalling, the chip-id mirror and every
   value above marked as assumed.
-* Photo decode needs the hardware JPEG decoder (JPD) and the video/MVOP path: not modeled.
-* Video (MVD/H.264/MPEG) decode and audio output: not modeled.
+* Photo, movie and sound decoding were open here at first and are modelled now, see the sections below and the related pages.
 
 ## With the coprocessor and JPEG block (`--exploratory-copro --exploratory-copro-jpd ...`, IRQ-capable engine in `work/build-irq`)
 The USB photo browser now runs end to end from a checkpoint saved at the drive page (`copro-drive.snap`, made with the pendrive attached from 1.3B): the original media player enumerates the stick,
@@ -66,9 +69,9 @@ The original MVOP HAL (writes from `80545xxx`) programs RIU `0x1F202884/88` = fr
 The preview shows that framebuffer (assumed packed YUV 4:2:2, BT.601 full range, nearest scaled to the canvas) behind the GOP layers; with `--exploratory-video-plane black --exploratory-gop-black-colorkey` (a labelled hypothesis: opaque black OSD pixels are see-through)
 the opened photo appears behind the browser: `evidence/usb-photo-mvop-plane-diagnostic.png` (Test_Pattern.jpg: JPEG decoded by the JPD model, stretched by the original GE commands). No MVOP enable bit is modelled, so a stale picture can remain after leaving the viewer.
 
-## Videos on the stick (session 12, exploratory probe, nothing plays yet)
+## Videos on the stick (session 12, first probe, superseded)
 
-Outdated: movies play since 2026-12-21, see [usb-movie.md](usb-movie.md).
+Movies play since 2026-12-21, see [usb-movie.md](usb-movie.md).
 Stick with `/MOVIE/*` clips (320x240, 3 s, ffmpeg test sources), media browser MOVIE tab, snapshot flow `copro-ns-vid2` -> `vid2-drivelist` (stick image is part of the snapshot fingerprint: a new stick needs new snapshots).
 * All files are listed. Pressing OK on a file: **H.264/AAC `.mp4` is accepted** (red check mark, no popup); **XviD `.avi`, DivX `.avi`, H.264 `.mkv`, MPEG-2 `.mpg` (MP3/MP2 audio) show the firmware's own "Unsupported File" popup** (`804E4EA0`, called from `804E380C`).
 * With watches on `MDrv_MVD_Init` (`8051145C`), `HAL_MVD_LoadCode` (`80513650`), `MDrv_MVD_SetCodecInfo` (`80512C10`) and "Enter Mvd Page" (`80461858`): **none runs** in any case, so the verdict is software only, before any decoder hardware. The mp4 mark also starts no decoder; the playback key (PLAY) is not identified, a second OK did nothing visible.
@@ -81,14 +84,14 @@ A profile of a 650M-dispatch headless run showed 97% of the time in the preview 
 ## Hot plug and the browser stick (2026-11-04)
 * `usb-insert=IMAGE` (a remote-queue function, e.g. `--ir-script 1302000000:usb-insert=stick.img`, or the web page's **Plug in** button) inserts the same
   device model into a running machine: `Msd309Machine::insertUsbImage` attaches the image, wires the DMA/PHY bus and `UsbHost::adopt` takes over the UHC
-  registers the guest had already programmed (USBCMD, USBINTR, port power, extension block) while no model was present. One stick per run (no eject yet).
+  registers the guest had already programmed (USBCMD, USBINTR, port power, extension block) while no model was present. `usb-eject` came later, see "Folder sticks, eject and export".
 * From the NO SIGNAL snapshot: insert, SOURCE (0x41), DOWN x5 (USB), OK. The original driver resets the port, enumerates (descriptors, SET_ADDRESS,
   SET_CONFIGURATION, BOT/SCSI) about 4-5 s of firmware time later, and the media player shows **USB 2.0** with PHOTO / MUSIC / MOVIE / TEXT; TEXT lists the
   files with their long names (`C:\`, folders, pages). Native run: 239 transactions, 86 SCSI commands, 59 blocks read.
 * `site/live/pendrive.js` builds the image in the browser (same FAT32 layout as `tools/make_pendrive_image.py`, root directory may span several clusters;
   files up to 128 MB in total). The worker writes it to the in-memory file system, sends `usb-insert=/data/usb.img` and deletes the file after the device
   model has its copy. Photo/video decode need the coprocessor/JPD/MVOP options, which the browser profile does not include.
-* Firmware updates from a stick also need the SPI NOR write candidate (`--candidate-spi-nor-write`), not in the browser profile yet.
+* Firmware updates from a stick also need the SPI NOR write candidate (`--candidate-spi-nor-write`), which the browser profile has.
 
 ## USB software update runs to "Success." (2026-11-04)
 Path (original menus): SOURCE -> ATV, MENU, CHANNEL tab, `Software Update(USB)`, OK, LEFT/RIGHT. Native run from the NO SIGNAL snapshot with the stick hot-plugged prints:

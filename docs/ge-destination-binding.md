@@ -1,5 +1,8 @@
 # Original GE destination binding and MIU address encoding
 
+> **Dated research log (from 2026-10-17).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The extended isolated `ge_clear_probe` executes four original format-capability
 cases through **80525E28**, and eight destination-descriptor cases through
 **8051FEF8 -> 80524F40**. No allocation or pixel memory is supplied; descriptor

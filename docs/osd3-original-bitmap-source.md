@@ -1,5 +1,8 @@
 # Original OSD 3 bitmap lookup and GE source programming
 
+> **Dated research log (from 2026-10-17).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues the [isolated paint investigation](osd3-paint-and-ge-clipping.md).
 It does not advance connected cold boot past HTotal or create a framebuffer.
 

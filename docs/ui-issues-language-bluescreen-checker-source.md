@@ -1,5 +1,8 @@
 # UI issues found while testing the live window (language text, Blue Screen, checkerboard, source)
 
+> **Dated research log (2026-10-20).** Kept as written. Since then: the background follows the Blue Screen setting (`--exploratory-video-plane setting`), and the source list and
+> source switching work ([source-switching.md](source-switching.md)). Current state: [STATUS.md](STATUS.md).
+
 All traces start from the saved NO SIGNAL checkpoint (`docs/save-state.md`) with scripted raw IR bytes through the original
 input path; no guest function is called, no register patched. Menu path used: MENU `0xFC`, RIGHT `0x11` x2 (Setup page),
 DOWN `0x0E` (OSD Language -> Restore User Default -> Blue Screen), OK `0x0D`.

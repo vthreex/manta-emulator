@@ -46,7 +46,8 @@ AV `0x584`, YPbPr `0x4F0`, VGA `0x80`). On ATV/AV/SCART the TV keeps showing NO 
 
 ## Sound (HDMI1 / HDMI2, EXPLORATORY host-side sound)
 * Uses the shared source-sound player (`--exploratory-source-sound`, docs/source-sound-model.md): `source-sound=hdmi1=FILE|tone` / `source-sound=hdmi2=...`,
-  `...=off`. The audio DSP is not emulated: the PCM is the user's file or a tone, and the firmware's volume is not applied. Its mute is (1F225B18 bit 7).
+  `...=off`. The PCM is the user's file or a tone; no sound passes through the audio DSP. The firmware's mute (1F225B18 bit 7) is applied,
+  and its volume with `--exploratory-output-gain` (docs/audio-dsp-core.md).
 * When it plays, read from the original firmware (bank-resolved write logs + run summary `source_sound.registers`, host run from the live state):
   * HDMI selected, **no signal**: audio input select `0x1F2258D0` = `0xAD` (writer `804FAE34`), speaker muted (`0x1F225B18` = `0xFF`). Same on HDMI1 and HDMI2.
   * HDMI selected **with the generated signal**: the firmware detects a DVI source (banner `DVI1` / `DVI2`) and switches the audio input to `0xAA`, the value

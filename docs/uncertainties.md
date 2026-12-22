@@ -1,5 +1,8 @@
 # Evidence still needed
 
+> **Dated research log (from 2026-10-11).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. The list was kept up to 2026-10-18. Many entries are bypassed today by opt-in models, but the missing hardware evidence is still missing.
+> What works now: [STATUS.md](STATUS.md).
+
 The [plain-copy/scale study](ge-bitblt-copy-and-scale.md) identifies another
 required OSD 3 control: original `8052272C` sets GE control bit 1, matching the
 related driver's dither API. The actual OSD paint trace executes that helper.

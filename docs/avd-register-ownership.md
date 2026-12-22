@@ -1,5 +1,8 @@
 # AVD register ownership map (corrected) and the host-assist mailbox
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `e5427a4`, **correcting its conclusions**. The first version searched
 only immediate-DPTR AVD accesses and missed one known host setter. Both are
 fixed: [`tools/avd_register_ownership.py`](../tools/avd_register_ownership.py)

@@ -1,5 +1,8 @@
 # PM activity producer and unresolved startup status
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continuation of `971a331`. **No authentic OSD frame is demonstrated.**
 The hardware producer of `0EC2` bits 0–2 remains unknown. No status seven,
 activity zero/eight, interrupt or PM reply has been added to television boot.

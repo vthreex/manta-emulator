@@ -1,5 +1,8 @@
 # COMB continuation and the graphics-engine boundary
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This is the historical **dfc8505** checkpoint. The [GE/GOP continuation](ge-and-gop-continuation.md) records the newer two GOP initializer entries; its new tests and evidence are stored separately below `evidence/ge-*`.
 
 The original firmware reaches **8052624C / BF205004**, after **656,427,765** MIPS instruction dispatches and **1,813** original timer ISR entries. This is explicitly exploratory execution. **No authentic frame, configured framebuffer, GOP initializer entry or OSD is demonstrated.** The native black window still represents an uninitialized display.
@@ -102,6 +105,6 @@ Final acceptance remains unmet: GOP window setup, framebuffer allocation/drawing
 | Strict uncertainty | POR `80469898 / BF200A38`; default strict path `BFC00C60 / BF001C74`; Winbond `CF` response unresolved |
 | Exploratory uncertainty | All reproduction flags above remain explicit; COMB temporary effects, initial GOP bank and semaphore ownership are unverified |
 
-The historical source and evidence were preserved in commit `dfc8505`. The [delivery manifest](../../Manta_LCD4214_build_manifest.json) identifies the latest packaged continuation. The archive excludes the original firmware and private vendor reference archives.
+The historical source and evidence were preserved in commit `dfc8505`. The delivery manifest (`Manta_LCD4214_build_manifest.json`, not in the repository) identifies the latest packaged continuation. The archive excludes the original firmware and private vendor reference archives.
 
 Final Windows validation against the same delivery executable passed: 228 native checks, CTest 2/2 (including native window startup), four Python forensics tests, eighteen baseline firmware regression runs, nine display regression runs, and full replay of the 656,427,765-dispatch continuation. The [provenance record](../evidence/comb-ge-provenance.json) records source/executable/engine/firmware hashes. These passes demonstrate the stated checkpoints and guards, not completion of TV boot or validation of exploratory assumptions. Linux and sanitizer builds were not verified.

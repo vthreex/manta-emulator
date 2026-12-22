@@ -1,6 +1,6 @@
 # ATV signal model (exploratory): PAL CVBS waveform generator + measurement front end
 
-`src/video/pal_cvbs.hpp`, tests in `tests/pal_cvbs_tests.inc` (15 checks, 2,039 native checks total). **Nothing here is wired to the emulated chip yet.**
+`src/video/pal_cvbs.hpp`, tests in `tests/pal_cvbs_tests.inc` (15 checks, 2,039 native checks total). It is wired into the emulator with `--exploratory-atv-signal pal` (see "Wired into the emulator"); stations and tuning are in [atv-tuner-model.md](atv-tuner-model.md).
 
 ## What it is
 * **`PalSource`** generates the sample stream of a PAL-B/G composite signal at 27 MHz (1728 samples per line, 625 lines, 2:1 interlace): line sync 4.7 us at -300 mV, swinging burst

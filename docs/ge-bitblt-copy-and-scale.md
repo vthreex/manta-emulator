@@ -1,5 +1,8 @@
 # Original GE copies, scale encoding and the remaining OSD 3 boundary
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `d405a59`. **OSD 3's `8040` operation is not implemented and no
 connected OSD frame is claimed.** A narrow `0040` copy now executes through the
 existing peripheral queues. Original-instruction diagnostics also recover more

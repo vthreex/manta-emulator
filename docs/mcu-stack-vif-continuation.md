@@ -1,5 +1,8 @@
 # MCU stack provenance and original VIF return paths
 
+> **Dated research log (from 2026-10-15).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues the existing emulator from `c28b061`. The original firmware and
 all CPU interpreters remain intact. No authentic framebuffer or OSD is claimed.
 

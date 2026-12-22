@@ -1,5 +1,8 @@
 # Original surface-clear raster request
 
+> **Dated research log (from 2026-10-17).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 `ge_clear_probe` executes unchanged constructor fragment `8049E158..8049E188`,
 then original `803EAC58 -> 805202C8 -> 80522F20`. Width/height, scratch storage
 and a nested software context are explicit synthetic register/RAM fixtures.

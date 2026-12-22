@@ -1,5 +1,8 @@
 # VIF `0x1F224471` (carrier-recovery lock status) and the `80509A94` dependency
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `5581ad1`. Everything marked *diagnostic* is opt-in, off by default and
 not Titania4-verified hardware behaviour.
 

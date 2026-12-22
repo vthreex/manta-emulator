@@ -1,5 +1,8 @@
 # Original PM51 on the shared machine bus
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `2258306`, preserving the original firmware, CPU engines and
 previous peripheral models. No authentic OSD is demonstrated.
 

@@ -1,5 +1,8 @@
 # GWIN 5 handoff: page flip, intentional close, and the I8 / OSD 2 phase (exploratory run)
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Evidence: `evidence/gwin5-handoff-and-i8.json`. Timeline from the new read-only `gop_timeline_tail` summary field (`--gop-frame-history DIR --gop-timeline-from CYCLES`: every guest write into
 GOP bank 4 and every active-latch event, anchored to the original PC; ticks are virtual CPU cycles, about 16 per dispatch). Run flags are those of `scart-animation-and-afec-port.md`
 plus `--exploratory-ge-i8-fill`; everything drawn depends on the exploratory GE models.

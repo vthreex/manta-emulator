@@ -1,7 +1,8 @@
 # Sunplus SPHE8600 bring-up notes: boot kind, audio loop, GPU command FIFO
 
 Status: the Shivaki STV-24LED14 image boots through DirectFB init and the main app's event loop under the exploratory
-configuration below. No pixel has been drawn yet; the GPU command FIFO is the next piece to model.
+configuration below, and the GPU command FIFO model draws the real menus (later sections). Current results for both boards: [STATUS.md](STATUS.md). The findings run in the order
+they were made.
 
 ## Runner configuration that reaches the app idle loop (all hypotheses are exploratory)
 `sunplus_run` with `configs/sunplus/hyp-003-boot-kind-b.tsv`, `--iop-set 0x0=0 --iop-set 0x8=1 --state-follow 0x80dd80e4:0xBFFE1DB0 --state-default 1 --irq-vec 0x48`

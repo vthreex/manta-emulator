@@ -1,5 +1,8 @@
 # DTV antenna implementation: original processors and unresolved hardware
 
+> **Dated research log (from 2026-11-06).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. DTV has worked since 2026-11-11 through opt-in models: [dtv-demod-model.md](dtv-demod-model.md).
+> What works now: [STATUS.md](STATUS.md).
+
 Status: **no DTV reception, channel scan, or decoded broadcast picture yet**.
 The existing DTV banner and its stored TVP1 name do not demonstrate reception.
 This work connects existing processor/device models so the original software

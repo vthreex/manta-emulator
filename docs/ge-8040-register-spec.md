@@ -1,5 +1,8 @@
 # OSD 3 GE command `8040`: register-level specification and evidence limits
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. Stretches run today through opt-in models (`--exploratory-ge-*-stretch`).
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `cc225d7`. **`8040` is still not executed: no pixels are produced, no
 queue entry is retired, and no connected OSD frame is claimed.** This note
 turns the recorded original request into a tested, self-consistent description

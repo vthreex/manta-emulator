@@ -1,5 +1,8 @@
 # Original OSD 3 painting reaches GE clipping in isolation
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This extends original-instruction tests beyond `804A2FF4`. **Connected boot is
 unchanged:** MIPS stops at `80501BFC`, AVD at `0702/11DB.7`. No framebuffer,
 raster drawing, enabled GWIN or pixels is established by these tests.

@@ -1,6 +1,7 @@
 # JPD (JPEG decoder) hardware — evidence from the multimedia coprocessor's own driver
 
-Status: reverse engineering in progress. Nothing here is a vendor document; each item says how it was established.
+Status (1.5.0): the model decodes the boot logo and baseline photos from USB; progressive JPEGs, grayscale and 4x horizontal sampling are refused. Nothing here is a
+vendor document; each item says how it was established. Sections are in the order they were found, the newest is at the end.
 
 ## Table memory (index port `RIU 0x2F00`, data port `RIU 0x2F04`) — VERIFIED
 The driver writes 528 half-words (captured with `--exploratory-copro-capture 0xa0202f04`, indices 0x0000 / 0x0200 / 0x0400):
@@ -44,7 +45,7 @@ Fields from the driver code: SCONFIG [1:0]=Y H-sampling, bit2=Y V-sampling-1, bi
 the code to its global `0x14100A` and the shift to `0x141008` together), bit6=restart enable, bit8 always set, bit9=separate U/V Q tables, bit13 set before START, bit7=START.
 Still assumptions (not evidence): reduced-size IDCT method (orthonormal N-point IDCT of the top-left NxN coefficients scaled N/8), vertical chroma replication, byte order Y0 U Y1 V,
 instant completion, event bit 0 = done, component->table selection (Y Q0/DC0/AC0, Cb/Cr Q1/DC1/AC1).
-Open: after START the driver still ends the job with `error: 0x0001` (event/status semantics of `2E28`/`2E60` are not right yet), progressive / other sampling / SUVQ / scale 1/4,1/8 are refused by the model.
+Open: after START the driver still ends the job with `error: 0x0001` (event/status semantics of `2E28`/`2E60` are not right yet), progressive and SUVQ are refused by the model (more sampling factors and scales were added on 2026-12-21, see the end).
 
 ## End-to-end result: the logo reaches a 1920x1080 guest framebuffer (diagnostic, exploratory models)
 Chain (all original firmware code + the opt-in models): original JPEG resource -> coprocessor decoder driving the JPD model (976x544 packed 4:2:2 at `0x027AA000`) -> original GE stretch `0x8040`

@@ -1,5 +1,8 @@
 # Original AVD co-channel flag publication
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Following `360e83a`, the MIPS co-channel getter has an original MCU-side
 software producer. Under the candidate shared mapping, native **11CA** maps
 to **BF206B94**. Its bit 3 is the field consumed by original `80503080`.

@@ -1,5 +1,8 @@
 # Single-key connected sweep (session 8)
 
+> **Dated research log (from 2026-10-20).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. Key map today: [ir-key-semantics.md](ir-key-semantics.md).
+> What works now: [STATUS.md](STATUS.md).
+
 Method: for each of the 62 non-digit raw IR bytes whose jump-table target decodes (`docs/ir-raw-to-app-key-table.tsv`), one full connected run (same flags as the NO SIGNAL run s13, plus
 `--exploratory-ge-nearest-stretch`) injected that raw byte through the emulated PM IR FIFO at guest dispatch 1,300,000,000 and ran to 1,335,000,000 dispatches (or the first guarded stop).
 Watched PCs: key chain read `8046A758`, OSD show `804C3684`, OSD hide `804C3574`, ZUI key post `803FFE40`. Raw data: `evidence/key-sweep-no-signal-state.{json,tsv}`; reproduction driver

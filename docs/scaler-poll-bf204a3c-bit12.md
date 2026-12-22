@@ -1,5 +1,8 @@
 # BF204A3C bit 12 - two-outcome comparison (session 8)
 
+> **Dated research log (from 2026-10-20).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Reader: `805FAFD8` (`lhu v1,(0xBF200000 + 0x4A3C); andi v1,0x1000`), inside the 0x20-retry poll loop `805FAFCC..805FB014` (sleep `805CBBD8` between tries) of the routine
 that starts at `805FA8xx`. Register address `0x1F204A3C` = RIU offset `0x4A3C` (halfword at index `0x25*0x200 + 0x3C`). Its hardware owner and writers are **not identified**;
 `--exploratory-mmio-bits 1f204a3d:10:V` supplies only that one bit. Not labelled READY: the meaning is unknown.

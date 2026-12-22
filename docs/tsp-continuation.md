@@ -1,5 +1,8 @@
 # Original TSP startup continuation
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The first authentic TV frame has **not** been reached. This continuation preserves the existing MIPS engine and executes the original bootloader, runtime and normal application initialization. It advances past the previous TSP count boundary to the original auxiliary-CPU enable write. It does not emulate an OpenRISC CPU or manufacture its alive response.
 
 ## Verified execution

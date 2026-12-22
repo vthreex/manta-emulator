@@ -1,5 +1,8 @@
 # USB host state machine and the `BF200E10` / `BF200F10` line-state read
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. An emulated USB stick works today: [usb-pendrive.md](usb-pendrive.md).
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `4646d6a`. The strict boot is unchanged; all new behavior is opt-in and
 labelled below. Nothing here is authentic displayed output.
 

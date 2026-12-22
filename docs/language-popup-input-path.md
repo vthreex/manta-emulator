@@ -1,5 +1,8 @@
 # Why MENU and OK do nothing in the OSD Language popup (original firmware path)
 
+> **Dated research log (from 2026-10-20).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Everything below was traced from the NO SIGNAL checkpoint with scripted raw IR bytes through the emulated PM IR FIFO; the firmware's own
 key reader runs. No guest function is called and nothing is patched. Menu path: MENU `0xFC`, RIGHT `0x11` x2, OK `0x0D` on OSD Language.
 

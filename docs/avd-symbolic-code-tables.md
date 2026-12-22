@@ -1,5 +1,8 @@
 # Original AVD ROM data with unknown startup configuration
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `a2345bd`. **There is still no authentic OSD frame.**
 The connected original AVD now executes 863 instructions, up from 379,
 without supplying a startup selector. Its original writer defines `119C=0`.

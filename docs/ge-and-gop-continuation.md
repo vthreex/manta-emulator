@@ -1,5 +1,8 @@
 # Original GE and GOP initialization reached; no OSD frame yet
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continuation preserves the existing emulator, original MIPS CPU engine and immutable SPI dump. It reaches **two normal calls to original GOP initializer `80539CE4`**, after completing original GE initialization. It does **not** demonstrate a framebuffer, scan-out, menu or authentic pixels. All prior exploratory assumptions remain necessary; strict boot is unchanged.
 
 ## Observed execution

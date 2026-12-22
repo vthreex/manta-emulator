@@ -14,7 +14,7 @@ the page runs the same machine as the desktop control centre.
 
 ## Build
 ```
-python native/web/build.py            # Emscripten SDK in work/dl/emsdk; output work/web/manta.js + manta.wasm (~38 MB)
+python native/web/build.py            # Emscripten SDK in work/dl/emsdk; output work/web/manta.js + manta.wasm (~41 MB)
 python native/web/make_site_config.py work/web work/checkpoints/atv-boot.snap   # fills site/live/
 node native/web/node_test.mjs work/web ARGS.json SNAPSHOT FIRMWARE OUTPREFIX     # headless check (speed, MENU frame)
 ```
@@ -40,8 +40,16 @@ Single-threaded on purpose: GitHub Pages cannot send the COOP/COEP headers that 
 into the wasm file system. The policy files keep their exact relative paths, because those are part of the save state's configuration fingerprint.
 No input signal: the profile's generated PAL test signal is replaced by the absent-input options (`analog_input = none`, the default), and the save state is
 the NO SIGNAL checkpoint `no-signal-ready-v2.snap`; the background follows the guest's own Blue Screen setting (`--exploratory-video-plane setting`).
-Labelled option still in force: `--exploratory-menu-no-autoexit`. The firmware image is copied from `firmware/` by the Pages workflow at deploy; the
+`--exploratory-menu-no-autoexit` is no longer in the profile (menus close as the firmware decides). The firmware image is copied from `firmware/` by the Pages workflow at deploy; the
 save state `site/live/state.snap` is committed.
+
+## Profile since 1.5.0 (2026-12-22)
+Added: standby and wake (`--exploratory-pm51-standby`), DTV recording (`--exploratory-bdma-kseg-addr --exploratory-tsp-pvr`), mp3 files
+(`--exploratory-file-audio`), source sound and firmware volume (`--exploratory-output-gain`).
+
+Not added: the USB player's coprocessor options, so photos, movies and recordings do not play here. With them live DTV ran at ~8 M/s instead of ~23 M/s
+(node, same host). Recording needs a bigger stick than the page's 128 MB limit: the firmware answers "No Disk Space". The page has controls for the USB,
+HDMI, antenna and DTV inputs only; the engine also knows YPbPr, VGA and the line inputs.
 
 ## Measured
 

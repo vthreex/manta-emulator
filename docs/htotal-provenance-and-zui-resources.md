@@ -1,5 +1,8 @@
 # HTotal data provenance and original ZUI resource setup
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `1745c6c`. **No original OSD frame is demonstrated.**
 Connected instruction counts and hardware boundaries are unchanged. The work
 repairs a data-copy limitation, tests original timing/window instructions, and

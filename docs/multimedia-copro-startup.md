@@ -1,5 +1,8 @@
 # Original multimedia program and startup-image investigation
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. What the coprocessor does today: [usb-movie.md](usb-movie.md), [jpd-registers.md](jpd-registers.md).
+> What works now: [STATUS.md](STATUS.md).
+
 The original compressed startup JPEG and a separate multimedia executable have
 reached guest RAM. There is still no demonstrated decoded framebuffer, enabled
 GOP window, ZUI entry or native guest frame. Loading compressed image bytes is

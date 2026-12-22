@@ -1,5 +1,8 @@
 # Connected bitmap provenance and isolated OSD 3 BitBlt
 
+> **Dated research log (from 2026-10-17).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 No connected OSD frame is produced. Connected MIPS still stops at `80501BFC`
 on invalid HTotal, AVD at `0702/11DB.7`. The original dispatcher has not run in
 connected cold boot. No guest framebuffer writes, GWIN enable or PNG is claimed.

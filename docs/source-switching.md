@@ -1,5 +1,9 @@
 # Direct source switching through the original firmware
 
+**Since this was written:** signal models exist for every source, so a plugged source shows a picture instead of falling back to NO SIGNAL (docs/hdmi-input-model.md,
+analog-input-model.md, line-input-model.md, atv-tuner-model.md, dtv-demod-model.md), and an emulated USB stick works (usb-pendrive.md). The hypotheses in the
+tables are part of the shipped profiles. The rest is the original study.
+
 All results: NO SIGNAL checkpoint (`docs/save-state.md`), ONE genuine virtual-remote raw byte (original PM IR FIFO -> key reader -> app code ->
 `8048710C(source_id)`), no guest function called, no firmware byte patched. No video signal exists, so every switch ends back at NO SIGNAL (that is
 the correct original behaviour without an input). The SOURCE button is raw `0x41` (list below); the eight direct source keys are separate raw bytes.
@@ -39,7 +43,7 @@ Initial DTV (id 28) is not reachable from the direct keys.
 
 Findings behind this: `80544D74` is a TSP helper (`LBU / ANDI / ORI / MOVZ / SB` on TSP+0x2844 bit 0); with `--exploratory-provenance-extensions` the RMW prover now
 accepts `MOVZ/MOVN` whose condition register is independent (the chosen operand's bit dependencies carry over). The USB player needs no USB device model to show
-"No Device"; real device content (mass storage / FAT) is not modeled. Evidence: `evidence/ui-states-session10/10_usb_player_no_device.png`,
+"No Device"; real device content is a separate model, [usb-pendrive.md](usb-pendrive.md). Evidence: `evidence/ui-states-session10/10_usb_player_no_device.png`,
 `11_usb_player_music_selected.png`, `tests/usb_player_regression.py`.
 
 Bank-scoped `+init` hypotheses are seeded lazily at the first read of that byte while its bank is selected (seeding at restore time disturbed an unrelated exploratory display-clock check).

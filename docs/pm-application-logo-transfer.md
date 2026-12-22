@@ -1,5 +1,8 @@
 # PM startup and original logo-transfer investigation
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continuation preserves the existing machine and immutable firmware. The
 power-management hardware dependency is **not resolved**. A separately selected
 symbolic non-resume predicate explores the original application path; it is not

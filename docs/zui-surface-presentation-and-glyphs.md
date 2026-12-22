@@ -1,5 +1,8 @@
 # ZUI surface presentation, the I2 glyph request, and the first recognizable (exploratory) OSD content
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Evidence: `evidence/zui-surface-presentation-and-glyphs.json`. Runs: q0 diagnostic flags + `--diagnostic-vif-cr-lock 0` + `--exploratory-avd-htotal-constant 0`
 (+ `--exploratory-avd-noise-constant 0|255` for the last runs) + the three EXPLORATORY GE models below. Everything rendered here depends on
 unverified GE semantics; none of it is Titania4-verified output and none of it is panel output.

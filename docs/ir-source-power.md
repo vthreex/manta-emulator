@@ -43,7 +43,7 @@ Nothing here is a measurement of a real remote; names are behavioural.
   **`0x1F002030`**, an unmodeled PM-block register (previous accesses of `0x1F001C80` in the same helper pass). So bit 6 of
   `0x1F001CD0` does not decide the first part of the path; the next missing hardware model is the PM register block
   around `0x1F002030`.
-* **Not reached**: standby display shut-off, GOP window disable, wake-up. No claim about standby/wake behaviour is made.
+* **Not reached in this study**: standby display shut-off, GOP window disable, wake-up. The next section gets there.
 
 ## Standby handoff and wake (2026-12-20, EXPLORATORY)
 
@@ -56,7 +56,7 @@ a whole-chip reset stop; the front-ends then boot the TV again with the flash it
 itself, the real power-rail sequencing, wake sources other than POWER (RTC timer, keypad), and resuming the last source (a real
 set boots too, so the firmware decides that from its own settings).
 
-## Next steps (evidence-backed)
+## Next steps of the first study (superseded by the standby section above)
 
 1. Bracket the discarded first load in the PM RMW helper (`80547324`, result overwritten at `80547334`) as was done for the
    ADC helper, then the second load/RMW at `80547338` for `0x1F002030`.

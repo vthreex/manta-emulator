@@ -1,5 +1,8 @@
 # Original AVD shared-register execution
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `b67392d`. The original main firmware still stops at
 `805032A0 / BF206BB8`. **No authentic OSD frame exists.** The new result is
 379 original AVD instructions, seven actual shared-register stores and sixteen

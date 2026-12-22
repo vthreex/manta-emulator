@@ -15,7 +15,8 @@ recreated in Kotlin: every picture is the firmware's own GOP output.
 - `android/tools/prepare_gen.py` recompiles `firmware/manta-lcd4214-original.bin` into `native/gen` (runtime image + cold-boot regions, as for
   the desktop and web builds); Gradle runs it when `native/gen` is missing.
 - `android/tools/prepare_assets.py` copies the live profile into the APK's assets: `site/live/config.json`'s file layout (firmware, save state,
-  policy files, keymaps, the DTV multiplex) with `/data/...` paths made relative, and the profile's arguments unchanged otherwise. The app unpacks
+  policy files, keymaps, the DTV multiplex) with `/data/...` paths made relative. It then changes the arguments: it adds source sound, mp3 sound and
+  the USB coprocessor options (`--exploratory-copro*`, JPEG block, movie decoders) and drops the three mailbox stand-in bits those replace. The app unpacks
   the tree to its private storage once per content version and `chdir`s into it, so the relative policy paths (part of the save state's
   configuration fingerprint) resolve exactly as in the browser.
 
@@ -42,9 +43,15 @@ cmake -S android/app/src/main/cpp -B /tmp/host -G Ninja -DCMAKE_BUILD_TYPE=Relea
 - Remote: only functions in `configs/input/ir-keymap.tsv` can be pressed; CANDIDATE entries carry a dot, long-press shows each key's evidence.
   Hardware keyboards, gamepads and TV-box remotes map to the same functions (arrows, OK, MENU, EXIT, digits, CH/VOL, ...).
 - Inputs panel, all **EXPLORATORY** (same messages as `site/live/worker.js`): generated HDMI signal with a picture, ATV stations, DVB-T multiplex
-  (the example multiplex, or an own `.ts`). The USB stick and the in-browser ffmpeg conversion of the web page are not in the app.
+  (the example multiplex, or an own `.ts`), and HDMI 2, AV 1, AV 2, S-Video, SCART, YPbPr and VGA with a picture and a sound each. The web page's
+  in-browser ffmpeg conversion is not in the app.
+- **No USB stick:** the app has no control that plugs one in, so USB photos, music, movies, recording and software update cannot be used. Since 1.5.0
+  `prepare_assets.py` already adds the USB player's coprocessor options to the profile. They bring nothing until there is a stick, and they cost speed
+  (see Speed below).
+- **POWER** puts the TV into the firmware's own standby; POWER again boots it in the last boot mode (docs/ir-source-power.md).
+- The side strip has the TV's own panel buttons (docs/front-panel-keys.md).
 - DTV sound (`--exploratory-dtv-audio`) plays through an `AudioTrack`; blocking writes pace the machine to the sound's real time while it plays.
-- Source sound (`--exploratory-source-sound`, added by `android/tools/prepare_assets.py`): `source-sound=SRC[=FILE|tone]` sent like a key plugs a WAV/MP3 or a tone into ATV/AV1/AV2/S-Video/SCART/YPbPr/VGA; it plays through the same `AudioTrack` while the firmware selects and unmutes that source (docs/source-sound-model.md).
+- Source sound (`--exploratory-source-sound`, added by `android/tools/prepare_assets.py`): `source-sound=SRC[=FILE|tone]` sent like a key plugs a WAV/MP3 or a tone into ATV/AV1/AV2/S-Video/SCART/YPbPr/VGA/HDMI1/HDMI2; it plays through the same `AudioTrack` while the firmware selects and unmutes that source (docs/source-sound-model.md).
 
 ## Performance modes
 - **Standard** (no root, no ADB): the guest thread is pinned to the fastest CPU cluster (`sched_setaffinity` on our own thread), gets
@@ -55,10 +62,14 @@ cmake -S android/app/src/main/cpp -B /tmp/host -G Ninja -DCMAKE_BUILD_TYPE=Relea
   mode and game mode are switched on and the guest thread is reniced; Settings has a revert button.
 ADB and root only keep clocks from dropping; the speed itself comes from the recompiled firmware.
 
-## Verified (2026-12-12, this session)
+## Speed
+Live DTV is slower in 1.5.0 because of the coprocessor options. In the browser engine, which is the same code, it measured ~8 M instructions/s with them
+and ~23 M/s without. No phone figure has been recorded.
+
+## Verified (2026-12-12, first version)
 - `libmanta.so` links for arm64-v8a with NDK 27.2; the APK builds with AGP 8.13 / Kotlin 2.2.
 - Host build of the same embedding (x86_64, clang): resumes `site/live/state.snap`, ~54 M guest instructions/s at NO SIGNAL, and MENU opens
   the firmware's own Picture menu; cold boot from the reset vector reaches the NO SIGNAL screen within 1.2 G instructions (10 s, ~115 M/s).
 - The home, remote and settings screens were rendered off-device (Robolectric native graphics) to check the layout.
-- **Not verified on a phone in this session** (no device or emulator with ARM available): speed on real hardware, audio, the inputs panel,
+- **Not verified on a phone** (no device or emulator with ARM available): speed on real hardware, audio, the inputs panel,
   root/ADB tweaks.

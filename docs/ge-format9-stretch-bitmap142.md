@@ -1,5 +1,8 @@
 # GE format 9 stretched BitBlt after the first digit key (bitmap 142)
 
+> **Dated research log (from 2026-10-20).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 ## Request (run s14/s15, decoded by `GeStretchRequest`, never executed in strict mode)
 `cmd 8040`, control `0007` (enable | dither | blend, no key), mode `0010`, formats `0C09` (source 9, destination C), source `0x03D44628` pitch 130, destination `0x00DDD880`
 pitch 600, destination rectangle (0,0)-(119,99), source rectangle 65 x 53, ratio `8AA / 947`, register 11..13 = `FF01 / 0100 / 00FF`.

@@ -4,6 +4,8 @@ Method: the original firmware's own key reader consumes the raw IR byte injected
 **original ZUI/menu code draws or does** in the connected diagnostic run (frames in `evidence/menu-diagnostic/`, watched PCs in the run summaries). No guest function is called and
 no register is patched. Pixel colours of those frames depend on the labelled exploratory GE models; the *which item is highlighted / which page / which window* facts do not.
 
+The key map the emulator uses is `configs/input/ir-keymap.tsv`; it wins where an older section here still says "unidentified".
+
 ## Dispatch chain (verified by watched PCs)
 host key (native window `WM_KEYDOWN`) -> `RemoteQueue` (function name) -> `Msd309Machine::serviceVirtualRemote()` (every 0x4000 dispatches, keymap raw byte) ->
 `Riu::receivePmIrDecoded` -> emulated PM IR FIFO (0x1F007B00 region) -> original key scan `8046A6C4` (polled) -> jump table `0x8061773C[raw]` -> stub
@@ -33,9 +35,9 @@ used when software flag mask 1 (DTV source id 28) is set: the sources map to mas
 | INFO (candidate) | 0x16 | 0x1b | closes the menu and shows OSD 3, the bottom source/info bar (runs m5, kb3/u16) | candidate |
 | UP | **0x0B** | 0x07 | stub jumps to `8046A984` (arrow-key class path); with the menu open and the highlight on the 2nd item it returns to the first (frame byte-identical to the post-MENU frame) - run kb6/u0b | verified by behaviour |
 | (menu closers) | 0x00 (app 0x64), 0x58 (0x6B) | | each closes the open menu and returns to the NO SIGNAL screen (kb5/u00, kb5/u58); user functions unnamed. Raw 0x00 was also what the emulator itself delivered every 108 ms before the IR status fix below | unidentified |
-| (panels) | 0x15 (app 5), 0x1C (app 6), 0x41, 0xF1 | | open other windows over the menu (kb6); unnamed | unidentified |
-| SOURCE | unidentified | | no raw byte has opened an input-source list (OSD 5..11 side panels) in any run | unidentified |
-| INFO, VOL+/-, CH+/-, MUTE | unidentified | | | unidentified |
+| FAV alias | 0xF1 | 0 | opens the 'Favorite List' window, see below | behavioural |
+| SOURCE | **0x41** | | opens the original Input Source list (found later, [source-switching.md](source-switching.md)) | verified by behaviour |
+| CH+/-, VOL+/- | 0x1F/0x1E, 0x15/0x1C | 2/3, 5/6 | see "Remaining remote keys" below | proven |
 
 Notes: `0x0C` (app 0x82), `0x17` (0x25), `0x1A` (4) and `0x42` (0x21) open OSD 14; `0x12`, `0x18`, `0x19`, `0x4A`, `0x54`, `0x57`, `0x5B`/`0x71`, `0xF4` open OSD 15; `0x0D`, `0x16`, `0xEF`, `0xF5`, `0xF6`
 open OSD 3 when no menu is open. Their user functions are not named.

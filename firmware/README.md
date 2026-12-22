@@ -1,4 +1,4 @@
-# Original Manta LCD4214 firmware image
+# Firmware images
 
 `manta-lcd4214-original.bin` is the unmodified SPI flash dump of the Manta LCD4214 TV
 (MStar MSD309-T2B / Titania4) that this emulator boots. It is included only so the
@@ -16,7 +16,7 @@ The same stock firmware with a different saved settings/channel database only (A
 programmes already tuned, Blue Screen Off), written by the stock firmware itself in the emulator. SHA-256
 `fd626f93415578bb47015791973a62b82d26db30029ce9c651cabe525a6d7db3`. Not the original dump: see `docs/firmware-preset.md`.
 
-Other firmware images (other boards' dumps) are not included: supply your own and see `docs/other-board-bringup.md`.
+Apart from these two and the Sunplus images below, no other boards' dumps are included: supply your own and see `docs/other-board-bringup.md`.
 
 ## Where these images ship
 Besides this folder, the images in it are distributed inside: the Windows installer `MantaEmulator-Setup-v<version>.exe`

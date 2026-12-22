@@ -1,4 +1,6 @@
-# Native x86_64 port (side project): the firmware statically recompiled
+# Native port: the firmware statically recompiled
+
+It began as an x86_64 side project and is now the engine of the Windows app, the browser build (WebAssembly) and the Android app (arm64).
 
 Goal: run the original MIPS firmware as native code on x86_64 (or ARM64) instead of interpreting it, keeping the peripheral/OSD models, with the tuner paths kept but harmless.
 Everything lives in `native/`. **No firmware bytes are committed**: the recompiler reads the user's own decompressed runtime image (`native/runtime_image.bin`, extracted as in `tools/firmware_extract.py`:
@@ -20,7 +22,7 @@ replays them in an **independent reference interpreter** written from the MIPS32
 Result: 124,768 runs (all but 515 that touch CP0/system state), 567,901 trials, **0 mismatches**. (An attempt to use Unicorn as the reference crashed inside Unicorn's own JIT setup for reasons not understood;
 it is not a translation problem.) CP0/exception paths and MMIO are not covered by this test.
 
-## State
+## State after milestone 1 (history)
 Milestone 1 (CPU) works: the recompiled image runs from the runtime entry. With the stub bus it stops in a hardware wait loop (`pc 80547C90`, UART status). Next: attach the real peripheral models
 (`manta::Riu`: GE, GOP, UART, timers, ...) as the `Bus`, with the tuner/decoder paths (AVD/VIF/AFEC) answering benignly, then the GOP preview window.
 
@@ -35,4 +37,4 @@ Tuner paths are kept but harmless: `--diagnostic-riu-zero-unknown-reads` makes n
 * **Not carried over**: the interpreter's per-instruction hook (unknown-bit provenance, `preserved_control_write` events, loop skipping, coverage/traces). With provenance-dependent hypotheses the event streams diverge
   (first difference at event 350: the interpreter logs an extra `preserved_control_write` before a GOP selector write) and the native run later stops on registers the interpreter tolerates; use the lenient diagnostics.
   Also not equal yet: the SCART banner is not dismissed in the native run (guest stays in its idle loop), cause not found.
-* Boot: the native CPU needs a snapshot (or the interpreter run up to the runtime entry); a standalone native boot would need the boot ROM/stub run natively or high-level-emulated.
+* Boot: this milestone still needed a snapshot. The boot ROM and second stage are recompiled too now, so it boots from the reset vector: [native-cold-boot.md](native-cold-boot.md).
