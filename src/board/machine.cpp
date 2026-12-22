@@ -4255,7 +4255,7 @@ std::string Msd309Machine::summary() const {
   }
   if(options_.exploratoryGeCopySnapshot)s<<",\n  \"exploratory_ge_copy_snapshot\": true";
   if(options_.exploratoryGeHeight5Full)s<<",\n  \"exploratory_ge_height5_full_copy\": true";
-  if(options_.exploratoryGePitchWrap)s<<",\n  \"exploratory_ge_pitch_wrap\": true,\n  \"ge_blend_copy_pitch_wraps\": "<<riu_.geBlendCopyPitchWraps<<",\n  \"ge_bitblt_pitch_wraps\": "<<riu_.geBitBltPitchWraps;
+  if(options_.exploratoryGePitchWrap)s<<",\n  \"exploratory_ge_pitch_wrap\": true,\n  \"ge_blend_copy_pitch_wraps\": "<<riu_.geBlendCopyPitchWraps<<",\n  \"ge_bitblt_pitch_wraps\": "<<riu_.geBitBltPitchWraps<<",\n  \"ge_bitblt_inverted_skips\": "<<riu_.geBitBltInvertedSkips;
   if(options_.exploratoryGeBlendCopy)s<<",\n  \"exploratory_ge_blend_copy\": true,\n  \"ge_blend_copies_retired\": "<<riu_.geBlendCopies<<",\n  \"ge_blend_copy_pixels_written\": "<<riu_.geBlendCopyPixels;
   if(options_.exploratoryGeI2Glyph)s<<",\n  \"exploratory_ge_i2_glyph\": true,\n  \"ge_i2_glyphs_retired\": "<<riu_.geI2Glyphs<<",\n  \"ge_i2_glyph_pixels_written\": "<<riu_.geI2GlyphPixels;
   if(options_.diagnosticVifCrLock>=0)s<<",\n  \"diagnostic_vif_cr_lock\": "<<options_.diagnosticVifCrLock;

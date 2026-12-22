@@ -2098,7 +2098,7 @@ void Riu::write(uint32_t a, unsigned n, uint32_t v, uint32_t pc, uint32_t mask, 
         throw;
       }
       raster=[this,plan]{
-        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;if(plan.wrapped)++geBitBltPitchWraps;
+        plan.execute(dramRead,dramWritable,dramWrite);++geBitBlts;if(plan.wrapped)++geBitBltPitchWraps;if(plan.inverted)++geBitBltInvertedSkips;
         auto count=plan.empty?0u:(plan.right-plan.left+1)*(plan.bottom-plan.top+1);
         geBitBltPixels+=count;
         event("ge_bitblt_retired",plan.destination,plan.pitch,count,

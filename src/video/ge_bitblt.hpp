@@ -7,7 +7,7 @@ namespace manta {
 struct GeBitBlt {
   uint32_t source=0,destination=0,sourcePitch=0,pitch=0;
   uint32_t sourceX=0,sourceY=0,left=0,top=0,right=0,bottom=0;
-  unsigned bpp=0;bool empty=false,wrapped=false;
+  unsigned bpp=0;bool empty=false,wrapped=false,inverted=false;
   // yuvRelax (EXPLORATORY, opt-in with --exploratory-ge-yuv-stretch): also accepts source=destination format 0xE (packed 16-bit, copied byte for byte), register 59
   // equal to the GE-init default 0x0040 (as the fill model does), and a programmed source height 5 rows short of the destination rectangle (the original library's
   // "height - 5" programming, hypothesis H5: the hardware processes the full destination rectangle).
@@ -33,8 +33,11 @@ struct GeBitBlt {
     auto x0=field(0x68),y0=field(0x69),x1=field(0x6a),y1=field(0x6b);
     auto sx=field(0x6c),sy=field(0x6d),sw=field(0x6e),sh=field(0x6f);
     auto cl=field(0x55),cr=field(0x56),ct=field(0x57),cb=field(0x58);
+    // pitchWrap also covers B6 (EXPLORATORY): the slideshow's mosaic transition programs a last tile with bottom < top (y 1020..1011) and the library's
+    // "height - 5" source height (wrapping below 0). Assumed to draw nothing; counted as ge_bitblt_inverted_skips.
+    if(pitchWrap && y1<y0 && x0<=x1 && sw==x1-x0+1 && uint16_t(sh+5)==uint16_t(y1-y0+1)){p.empty=true;p.inverted=true;return p;}
     for(auto v:{x0,y0,x1,y1,sx,sy,sw,sh,cl,cr,ct,cb})
-      if(v>4095)throw std::runtime_error("GE BitBlt coordinate outside corroborated field");
+      if(v>4095)throw std::runtime_error("GE BitBlt coordinate outside corroborated field (dst "+std::to_string(x0)+","+std::to_string(y0)+".."+std::to_string(x1)+","+std::to_string(y1)+" src "+std::to_string(sx)+","+std::to_string(sy)+" "+std::to_string(sw)+"x"+std::to_string(sh)+" clip "+std::to_string(cl)+".."+std::to_string(cr)+","+std::to_string(ct)+".."+std::to_string(cb)+")");
     if((yuvRelax || fullHeight) && y1>=y0 && sh+5==y1-y0+1)sh+=5;   // opt-in H5
     if(x0>x1 || y0>y1 || sw!=x1-x0+1 || sh!=y1-y0+1 || !sw || !sh)
       throw std::runtime_error("GE BitBlt unequal/invalid unscaled extents");
