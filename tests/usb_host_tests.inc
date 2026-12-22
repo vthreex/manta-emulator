@@ -141,8 +141,11 @@ void usbHostTests(){
       "a host folder becomes a 2 GiB FAT32 stick whose stored part holds only metadata and file data");
     UsbMassStorage d(std::move(stick.image),stick.capacityBlocks);
     auto out=fat32::exportNewFiles([&](uint64_t lba,uint32_t n,uint8_t* dst){d.read(lba,n,dst);},base/"dst");
-    std::ifstream a(base/"dst"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary),c(base/"src"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary);
-    std::string x((std::istreambuf_iterator<char>(a)),{}),y((std::istreambuf_iterator<char>(c)),{});
+    std::string x,y;
+    {   // closed before remove_all: Windows cannot delete a file that is still open
+      std::ifstream a(base/"dst"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary),c(base/"src"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary);
+      x.assign(std::istreambuf_iterator<char>(a),{});y.assign(std::istreambuf_iterator<char>(c),{});
+    }
     require(out.size()==2 && x==y && fs::file_size(base/"dst"/"readme.txt")==5,"exporting the stick reproduces the folder (long names, sub-folders, multi-cluster files)");
     auto again=fat32::exportNewFiles([&](uint64_t lba,uint32_t n,uint8_t* dst){d.read(lba,n,dst);},base/"dst");
     require(again.empty(),"a second export copies nothing: existing host files are never overwritten");
