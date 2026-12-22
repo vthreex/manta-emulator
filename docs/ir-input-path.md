@@ -1,5 +1,8 @@
 # Remote-control input path (original firmware) and the virtual remote
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. Key map today: [ir-key-semantics.md](ir-key-semantics.md).
+> What works now: [STATUS.md](STATUS.md).
+
 ## What the firmware does (static + traced)
 - The PM-domain IR FIFO region (0x1F007B00..) is **polled**, not interrupt driven. A frame is the *raw command byte* (logical IR_KEY 3DA9, byte 7B51);
   the repeat flag is 3DAD bit 0 and is read after the pop (hypothesis: it latches the popped entry's flag — `--exploratory-pm-ir-rpt-latch`).

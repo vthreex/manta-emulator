@@ -31,7 +31,7 @@ While the keyboard is open no key reaches the firmware (remote filter) and no ot
   (`M = *0x806D87F8`), slot 5 at offset 56 (state byte `+4 == 0xFF` when free). The keyboard only opens when the ZUI is idle (`0x806D7E98 == 1`), the slot is free
   and no page select is running.
 
-## Host code (native/runtime/osk.cpp)
+## Host code (native/runtime/page_osk.cpp, pages.cpp)
 The keyboard takes over **page 17** (the channel-number banner) while it is open and gives it back on close (descriptor and the two array entries are saved and restored).
 Interventions, all entry hooks of the native dispatcher:
 

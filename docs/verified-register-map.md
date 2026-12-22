@@ -1,5 +1,8 @@
 # Register evidence and model scope
 
+> **Dated research log (from 2026-10-11).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. The original accesses listed here still hold; the stops and the "unsupported" notes are from then.
+> What works now: [STATUS.md](STATUS.md).
+
 Newest [PM cross-reference](pm51-power-good-and-uart.md) separates original
 access evidence from candidate fields and hypothetical physical inputs:
 

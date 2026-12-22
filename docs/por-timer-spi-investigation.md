@@ -1,5 +1,8 @@
 # POR, timer and SPI investigation
 
+> **Dated research log (from 2026-10-11).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Historical checkpoint for commit 4cf77a4. The CF identification label below was incorrect; current SPI, MIU, scaler and gamma results supersede this checkpoint in [SPI/display continuation](spi-and-display-continuation.md).
 
 Strict candidate boot still stops at **80469898 / BF200A38**. Its reset/producer contents are unresolved. A separate guarded diagnostic continuation reaches **8053C6EC / BF001030**, after 104,577,792 original guest dispatches. Four POR-origin RAM bytes remain invalid. No GOP initializer or authentic frame has been reached. No guest opcode or PC is patched.

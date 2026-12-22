@@ -38,7 +38,7 @@ main window and keeps working normally (MENU tested).
 Presenter: the line picture is drawn in the firmware's display window like the ATV station picture. On line sources the firmware un-mutes with a
 read-modify-write of SC bank 0x10 reg 0x19 (805FF4E4) whose other bits were never written since the snapshot, so for line inputs only bit 1 is
 checked (main-window black-screen bit in MStar XC driver naming; inferred). The picture is a still image, not decoded video; no colour-system or
-Y/C separation effects are modelled. Sound is not part of this model (see the analog sound work).
+Y/C separation effects are modelled. Sound is separate (docs/source-sound-model.md).
 
 ## Checked (host run, live save state, `evidence/line-input/`)
 - AV1 plugged, raw `0x4E`: NO SIGNAL gone, picture shown, MENU opens the Picture menu over it.

@@ -1,5 +1,8 @@
 # VIF zero-energy input experiment
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This builds on `195ac82`. It does not establish measurements from an unplugged
 Manta antenna, silicon reset values, or an authentic graphics frame.
 

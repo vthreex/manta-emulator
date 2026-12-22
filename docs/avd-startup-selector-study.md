@@ -1,5 +1,8 @@
 # Original AVD startup-field dependency study
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Subsequent [symbolic CODE-data tracking](avd-symbolic-code-tables.md) reaches
 863 connected instructions without a selector fixture and executes the original
 `119C=0` writer. The results below preserve this earlier checkpoint's scope.

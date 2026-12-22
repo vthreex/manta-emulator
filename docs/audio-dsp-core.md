@@ -85,9 +85,9 @@ From the live state the SE program:
 
 ### Not done
 
-- The DEC DSP is not run. For mp3 files a register-level model stands in for it ([file-audio-model](file-audio-model.md)). It acks and handshakes on the core (tool test), then calls through an I4 function pointer that its own code never sets, so it needs state the MIPS or a DMA provides.
+- The DEC DSP is not run. For mp3 files and movie sound a register-level model stands in for it ([file-audio-model](file-audio-model.md)). It acks and handshakes on the core (tool test), then calls through an I4 function pointer that its own code never sets, so it needs state the MIPS or a DMA provides.
 - `--exploratory-audio-no-ack` is still needed for the DEC ack.
-- No PCM flows through either DSP. The sound you hear is still the host-side MP2 decode plus the output gain stage.
+- No PCM flows through either DSP. The sound you hear is still decoded on the host, then passed through the output gain stage.
 
 ### Diagnostics
 

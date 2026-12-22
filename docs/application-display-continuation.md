@@ -1,8 +1,11 @@
 # Original PQ uploads and guarded application continuation
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The original Manta firmware now completes two Y-filter coefficient uploads, totaling **256 five-byte entries**, and continues through further SCMI configuration. **The first authentic OSD frame is still not achieved.** These results use explicitly selected input, reset and clock experiments. Strict boot does not acquire their assumed values.
 
-Development continued from `59bf60152dcbeffc363645d689b825d426cada89`. The existing OpenRISC interpreter, TSP mailbox implementation, MIPS engine and previously demonstrated peripherals were preserved. The delivery commit is recorded in the [build manifest](../../Manta_LCD4214_build_manifest.json).
+Development continued from `59bf60152dcbeffc363645d689b825d426cada89`. The existing OpenRISC interpreter, TSP mailbox implementation, MIPS engine and previously demonstrated peripherals were preserved. The delivery commit is recorded in the build manifest (`Manta_LCD4214_build_manifest.json`, not in the repository).
 
 | Requested observation | Verified result |
 |---|---|

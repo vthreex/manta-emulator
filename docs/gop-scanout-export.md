@@ -1,5 +1,8 @@
 # Connected OSD 3 surface clear and the enabled GOP window (diagnostic, not a displayed frame)
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Evidence: `evidence/connected-osd3-clear-and-gop-window.json`. Category: **connected diagnostic raster under
 opt-in hypotheses** (the q0 USB/AVD/HTotal diagnostics plus `--diagnostic-vif-cr-lock 0`). Not authentic
 television output, not a verified physical startup.

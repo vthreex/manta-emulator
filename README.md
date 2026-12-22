@@ -4,7 +4,7 @@ Booting the **real, unmodified firmware** of Manta televisions in software and w
 
 | platform | sets | status |
 |---|---|---|
-| **MStar MSD309** (Titania4, MIPS) | Manta LCD4214 | boots from the reset vector to its own NO SIGNAL screen; menus, remote, USB player and USB software update, HDMI input with 3D, analogue tuner with stations and teletext, DTV scan / channel names / programme guide / MPEG-2 video. No sound. Details and what is real vs exploratory: [docs/STATUS.md](docs/STATUS.md) |
+| **MStar MSD309** (Titania4, MIPS) | Manta LCD4214 | boots from the reset vector to its own NO SIGNAL screen; menus, remote, USB photos, music, movies and software update, DTV recording to USB, HDMI (with 3D), YPbPr, VGA, AV, S-Video and SCART inputs, analogue tuner with stations and teletext, DTV scan / channel names / programme guide / MPEG-2 video, sound with the firmware's own volume and mute, standby and wake. The USB player needs the desktop app for photos, movies and recordings (the browser build leaves them out, the Android app has no USB stick yet). Details and what is real vs exploratory: [docs/STATUS.md](docs/STATUS.md) |
 | **Sunplus SPHE8600** (MIPS + DSP ASE, eCos + DirectFB) | Manta LED4202, Shivaki STV-24LED14 | kernel boot, SPI-flash model, application starts, DirectFB 1.1.0 initialises; real OSD menu renders and is navigable (exploratory GPU model) |
 
 **[Showcase and live firmware](https://vthreex.github.io/manta-emulator/)** (the original MStar firmware running in your browser, with USB / HDMI / antenna / DTV inputs; recorded menu explorations of both sets; boot walkthrough; gallery) | **[Releases](../../releases)** | [Architecture notes](docs/sunplus-sphe8600-architecture.md) | [Firmware images and hashes](firmware/README.md)
@@ -31,8 +31,8 @@ Sunplus boot logos (recovered from the flash images), the 632-bitmap OSD atlas a
 - **Strict by default.** Unknown hardware stays unknown; every hypothesis is opt-in, labelled and listed in the run report. Diagnostic results are kept separate from connected-boot progress and from displayed pixels.
 - **Fast.** A statically recompiled native engine (cold boot to NO SIGNAL in ~50 s, ~23 M instructions/s on a DTV channel), exact idle-loop skipping for the side cores, and full-machine save states (a checkpoint loads in about a second).
 - **Runs in the browser.** The same engine compiled to WebAssembly is the live page's "Live firmware" tab.
-- **Qt control centre** (`frontend/manta_control.py`): board switch, remote (keys and mouse), machine settings, live preview, frame sharing over shared memory.
-- **Reverse-engineering notes** for both platforms: register maps, boot flow, flash layouts, interrupt controller, GE/GOP/OSD formats (`docs/`).
+- **Qt control centre** (`frontend/manta_control.py`): board switch, remote (keys and mouse), inputs, USB stick from a folder, sound per source, machine settings, live preview, frame sharing over shared memory.
+- **Reverse-engineering notes** for both platforms: register maps, boot flow, flash layouts, interrupt controller, GE/GOP/OSD formats. Start at [docs/README.md](docs/README.md), which says which pages are current and which are dated logs.
 
 ## Quick start
 
@@ -51,12 +51,12 @@ DTV, ATV, HDMI and USB models and their flags are described in the docs linked f
 
 ## Build and test
 
-Windows, MinGW-w64 (g++/gcc), CMake + Ninja, Unicorn 2.1.4 with the patches in `third_party/` (`tools/bootstrap.ps1` sets this up; it has
-not been re-verified end-to-end recently). Targets: `manta` (interpreter), `manta_native_full` (recompiled engine, needs `native/gen` from
+Windows, MinGW-w64 (g++/gcc), CMake + Ninja, Unicorn 2.1.4 with the patches in `third_party/`. `tools/bootstrap.ps1` sets this up, and CI runs
+it for every code change. On Linux, `tools/linux-build.sh` does the same. Targets: `manta` (interpreter), `manta_native_full` (recompiled engine, needs `native/gen` from
 `native/tools/gen_boot.py`), `core_tests`. The web build is `python native/web/build.py` (Emscripten); the output goes to `site/live/`.
 
 ```powershell
-ninja core_tests; .\core_tests.exe     # 4,478 checks, no firmware needed
+ninja core_tests; .\core_tests.exe     # 4,573 checks (1.5.0, Linux), no firmware needed
 ```
 
 The Python regression drivers in `tests/` need the original firmware image. No CI job runs them yet.
@@ -74,7 +74,7 @@ This project was directed, tested and published by **v3x**, and built together w
 
 ## Licence
 
-GPL-2.0 (see `LICENSE`), matching the bundled Unicorn engine and libmpeg2 0.5.1 (`third_party/libmpeg2`, GPL-2.0-or-later, used for DTV video). Firmware images and extracted artwork belong to their owners and are included for interoperability and preservation research only.
+GPL-2.0 (see `LICENSE`), matching the bundled Unicorn engine and libmpeg2 0.5.1 (`third_party/libmpeg2`, GPL-2.0-or-later, used for DTV and `.ts` video). Also bundled: FAAD2 (`third_party/faad2`, GPL-2.0-or-later, AAC), OpenH264's decoder (`third_party/openh264`, BSD-2-Clause, H.264) and minimp3 (`third_party/minimp3`, CC0, MPEG audio). Firmware images and extracted artwork belong to their owners and are included for interoperability and preservation research only.
 
 ---
 

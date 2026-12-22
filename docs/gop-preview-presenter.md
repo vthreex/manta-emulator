@@ -3,7 +3,7 @@
 Evidence: `evidence/gop-preview-window-validation.json`. Everything displayed is **guest framebuffer bytes** of
 ENABLED + ACTIVE-LATCHED GOP windows; nothing is drawn by the host except the window's status bar and an
 explicitly neutral checker for canvas pixels the guest did not provide. It is a **diagnostic GOP preview, not
-verified panel scan-out**.
+verified panel scan-out**. The same composer feeds the Qt app, the browser and Android. The tables describe the 2026-10-19 state, with later changes marked in the rows.
 
 ## Components
 
@@ -27,10 +27,11 @@ windowed run's summary is identical (all fields except the ring buffers) to the 
 | GE raster writes into guest RAM (fills, plain BitBlt) | implemented; stretched `8040` guarded |
 | GOP window register shadow + active latch (banks 1/4) | implemented (guest writes, update/ack timing hypothesis) |
 | Window geometry/format/address decode, MIU1 bit | implemented, byte-verified against the original window programming |
-| Palette (8-bit formats) | commit tracking only; no I8 presentation |
-| Preview of enabled windows | **new** (this document) |
+| Palette (8-bit formats) | shown with `--exploratory-gop-indexed-preview` + `--exploratory-gop-palette-dma` (EXPLORATORY, on in the browser and Android profiles) |
+| Preview of enabled windows | implemented (this document) |
 | GOP top-bank output routing, mux, destination (IP/OP), blend/alpha registers | guest values recorded (below) but **not interpreted or modeled** |
-| Window priority, constant/per-pixel alpha, transparent-color key | not modeled |
+| Window priority, constant/per-pixel alpha | not modeled |
+| Transparent-color key | hypothesis only: `--exploratory-gop-black-colorkey` / `-edge` treat black as see-through |
 | Scaler/mixer, panel output enable, timing/refresh into a panel frame | not modeled (an output VSYNC counter exists for polling only) |
 
 ## Guest-programmed state in the diagnostic run (`gop_register_banks` in the export metadata)

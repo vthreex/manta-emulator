@@ -1,5 +1,8 @@
 # Original TSP transport input
 
+> **Dated research log (from 2026-11-06).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. How DTV works now: [dtv-demod-model.md](dtv-demod-model.md).
+> What works now: [STATUS.md](STATUS.md).
+
 `--candidate-tsp-packets` attaches the configured `.ts` station bytes to a
 candidate post-FEC TSP input. It requires the existing original TSP CPU, MIU,
 TSP register model and `--exploratory-dtv-stations` configuration. It is off by

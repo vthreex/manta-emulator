@@ -1,5 +1,8 @@
 # NO SIGNAL — what the original firmware contains (static findings, session 7)
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. The firmware draws its NO SIGNAL dialog today.
+> What works now: [STATUS.md](STATUS.md).
+
 Nothing here is drawn by the host. No NO SIGNAL pixel has been produced by the emulator yet.
 
 ## Strings (evidence: `work/extracted-verified/stream-31bf58.bin`, MST type-2 text resource, 26 language tables of 1,214 strings,

@@ -1,5 +1,8 @@
 # Original AVD polling after the HTotal comparison
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `86b2215` using isolated original instructions. Connected MIPS
 still stops at `80501BFC`; no measurement or later status is supplied to it.
 No production emulator binary changes in this test extension.

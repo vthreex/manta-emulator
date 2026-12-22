@@ -63,7 +63,7 @@ Results (host run of the live state, Linux `manta_native_linux`, cable at 1310 M
 1080p60 run now takes 6 s instead of 85 s.
 
 ## Not modelled
-* Sound (no audio DSP model; separate work), SCART RGB, sync-on-green and analog sync separation, ADC phase / clock auto-adjust accuracy (the
+* Sound sampled from the input (a file or tone can be plugged in instead, docs/source-sound-model.md), SCART RGB, sync-on-green and analog sync separation, ADC phase / clock auto-adjust accuracy (the
   firmware reads the generated window and the constant auto-phase value above, so auto adjust ends on values that are not checked against a
   real ADC).
-* Browser page and wasm: not rebuilt here (no Emscripten in this session). The worker only needs `key('ypbpr-signal=...')` / `key('vga-signal=...')`.
+* Browser page: it has no YPbPr or VGA controls. The desktop and Android apps do.

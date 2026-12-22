@@ -1,8 +1,9 @@
 # REC to a USB stick (original firmware PVR)
 
 Status: **partly works, EXPLORATORY.** Pressing REC on a DTV channel makes the original, unmodified firmware create its own recording file on the
-virtual stick and keep writing the emulated broadcast into it. The file is a real transport stream that ffmpeg decodes. Playback of recordings
-from the firmware's media player and timeshift were not tried.
+virtual stick and keep writing the emulated broadcast into it. The file is a real transport stream that ffmpeg decodes. Since
+2026-12-22 the firmware's own media player also plays it back (last section). Timeshift was not tried. The recording options are on in the desktop, browser
+and Android profiles since 1.5.0, but only the desktop has a stick big enough to record to.
 
 ## How to run it
 
@@ -55,7 +56,7 @@ from the firmware's media player and timeshift were not tried.
 
 ## Open
 
-* Playback of a recording from the firmware's media player (file-in path, timestamps) and timeshift: not tried.
+* Timeshift: not tried.
 * The REC OSD/stop flow while recording, and recording a second time in the same run: not checked.
 * The real PVR timestamp source and byte order, the reset values of PVR_ALL / TS_HEADER / ENDIAN, and the PVR interrupts.
 
@@ -69,4 +70,4 @@ file, feeds it through the TSP file input (`src/peripherals/tsp_filein.hpp`) and
 - The "Unsupported File" at the end came from unanswered questions: file-input queue count (`0x2AFC`), decoder status (`0x34`), flush (`0x7A`),
   buffers empty (frame info `+0x50` bit 3), first picture shown (sequence info `+0x15`), TSP FIFO empty (`0x2AC8`, the shutdown hang).
 - Assumptions: file-input rate 216 Mbit/s, decoder status values, FIFOs always empty.
-- Not checked: pause, stop key, live DTV after these changes, unit tests. About 41 decode errors per pass on a truncated recording.
+- Live DTV was checked afterwards for 1.5.0 and needed a fix (usb-movie.md, last section). Not checked: pause and the stop key. About 41 decode errors per pass on a truncated recording.

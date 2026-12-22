@@ -1,6 +1,7 @@
 # MP3 playback in the MUSIC tab (`--exploratory-file-audio`)
 
-EXPLORATORY, opt-in, reported in the run summary as `file_audio`. Needs `--candidate-audio-idma` and `--candidate-miu`. Code: `src/audio/file_audio.*`.
+EXPLORATORY, opt-in, reported in the run summary as `file_audio`. On in the desktop, browser and Android profiles since 1.5.0; checked on the native engine
+only, and the Android app cannot plug in a stick. Needs `--candidate-audio-idma` and `--candidate-miu`. Code: `src/audio/file_audio.*`.
 
 Without it, PLAY on an mp3 ends in the strict stop "audio IDMA readback before an initialized addressed memory transfer": the firmware reads the frame counter from the memory of a decoder that is not there.
 

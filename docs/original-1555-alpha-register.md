@@ -1,5 +1,8 @@
 # Original 1555 alpha helper is not a proven destination threshold
 
+> **Dated research log (from 2026-10-18).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Original OSD 3 painting calls `8051FC34(FF)` before binding its bitmap. The
 wrapper enters `80521ECC`, checks the real graphics-context signature and
 software nesting, reads the original GE register-11 shadow, ORs the argument

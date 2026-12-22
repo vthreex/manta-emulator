@@ -50,7 +50,7 @@ Pictures in `evidence/usb-movie/`.
 - A 4:3 file fills the 16:9 screen, because that is the display window the firmware programmed in these runs.
 - The state of the decoders is not in save states: a state loaded in the middle of a movie does not continue it.
 - Rewind, seeking by time and subtitles were not checked.
-- The browser version needs a rebuilt wasm before its profile can use these options.
+- Desktop only in 1.5.0. The browser profile leaves these options out for speed (next section). The Android profile has them, but the app cannot plug in a stick.
 
 ## Browser build and live DTV with the coprocessor (2026-12-22)
 
@@ -63,4 +63,4 @@ Pictures in `evidence/usb-movie/`.
   transfer (`tsp_section_dma.hpp`); other addresses still stop.
 - Speed: with the coprocessor profile, live DTV in the browser build (node, same host) runs about 8 M dispatches/s against about 23 M/s without it,
   because the coprocessor code outside its delay loop runs 1:1 with the MIPS. The browser profile (`site/live/config.json`) therefore does not pass the
-  coprocessor options yet (photos/movies are desktop and Android only); it does pass `--exploratory-file-audio` and `--exploratory-source-sound`.
+  coprocessor options yet (the Android profile does, with the same cost); it does pass `--exploratory-file-audio` and `--exploratory-source-sound`.

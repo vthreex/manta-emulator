@@ -1,5 +1,8 @@
 # Original ZUI state and AVD event-consumer boundary
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The subsequent [timing/resource continuation](htotal-provenance-and-zui-resources.md)
 observes the original zero-count window-state initializer and tests every
 original OSD resource set. This page preserves the earlier four-observation

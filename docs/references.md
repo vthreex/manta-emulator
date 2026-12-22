@@ -12,6 +12,7 @@ The original binary is the primary evidence for offsets, guest instructions, dat
 * [MSD309PX service manual](https://www.scribd.com/document/371239926/32LD846HT-MSD309PX-pdf): different board, architectural reference only.
 * [Titania4 hardware research](https://linux-chenxing.org/titania4/): MSD309PX platform classification and reported 34Kc. Supports the inferred expansion of [T4](platform-t4.md), not exact board compatibility.
 * [Titania4 RIU map](https://linux-chenxing.org/titania4/riu-map.html): explicitly marked an assumption by its authors. Several block bases agree with this dump, but no unverified map was imported into the emulator.
-* [Unicorn 2.1.4 release](https://github.com/unicorn-engine/unicorn/releases/tag/2.1.4): pinned CPU engine; bundled unmodified source and licenses in `third_party/`.
+* [Unicorn 2.1.4 release](https://github.com/unicorn-engine/unicorn/releases/tag/2.1.4): pinned CPU engine; source, the Manta patches and licenses in `third_party/`.
+* Decoders bundled later: [libmpeg2](https://libmpeg2.sourceforge.io/), [OpenH264](https://github.com/cisco/openh264), [FAAD2](https://github.com/knik0/faad2), [minimp3](https://github.com/lieff/minimp3). Exact versions are in their folders under `third_party/`.
 
-Documentation was inspected on 2026-10-11. These references do not validate complete cold boot, panel timing, media formats, physical remote packets or settings encoding.
+The research pages were inspected on 2026-10-11. These references do not validate complete cold boot, panel timing, media formats, physical remote packets or settings encoding.

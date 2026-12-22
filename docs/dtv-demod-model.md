@@ -1,5 +1,8 @@
 # DVB-T demodulator mailbox + multiplex model (EXPLORATORY)
 
+**Today:** DTV locks, scans, shows channel names, the programme guide, MPEG-2 video and sound, and can record to USB ([pvr-record.md](pvr-record.md)). The sections run in date order, so the
+early ones describe problems that later ones solve.
+
 Options: `--exploratory-dtv-demod` (mailbox responder; also keeps the original demodulator 8051 from starting) and
 `--exploratory-dtv-muxes MHZ[|spec],...` / remote function `dtv-muxes=...`. DTV also needs the DTV hypothesis set used by
 tests/dtv_regression.py (`+ack` on 1F206728/29, `+init` reset values, `--exploratory-provenance-extensions`, 1F203FE1 `+rmw`).
@@ -92,7 +95,7 @@ programmed into a TSP PID filter slot with destination bits 23:21 = `100` (audio
 slot 29 `a49f8101` = PID 0x101, next to slot 30 `a45f8100` = video PID 0x100, `MANTA_TSP_FILTER_LOG=1`), reassembles PES (stream id 0xC0..0xDF)
 and decodes MPEG-1/2 Layer I/II/III with minimp3 (third_party/minimp3, CC0). PCM is released on the virtual 312 MHz clock, resampled to 48 kHz
 stereo, and goes to the host sound device (desktop window), the page (browser, `manta_audio_read`) and/or `--audio-wav FILE`. Not modelled: the
-audio DSP itself, firmware volume/mute/sound mode/AVL, PTS/PCR sync. The model answers nothing to the guest (fingerprint-neutral output option).
+audio DSP itself, sound mode/AVL, PTS/PCR sync (firmware volume and mute came later with `--exploratory-output-gain`, [audio-dsp-core.md](audio-dsp-core.md)). The model answers nothing to the guest (fingerprint-neutral output option).
 Input policy as for video: a full queue (384 packets, ~3 s at 192 kbit/s) refuses input and resumes at the next PES start once half has played.
 The example clip (configs/dtv/example-clip.ts, site/live/files/dtv-clip.ts) had a silent MP2 track; it now carries an original 6 s synthesized
 arpeggio (MP2 128 kbit/s, video packets unchanged) and example-mux.ts / site dtv.ts were rebuilt with tools/make_dtv_ts.py.

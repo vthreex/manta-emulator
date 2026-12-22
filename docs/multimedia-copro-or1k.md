@@ -1,6 +1,7 @@
 # Multimedia coprocessor (OpenRISC) — standalone execution and interrupt/mailbox findings
 
-Evidence only. Nothing here is wired into the connected MIPS boot yet.
+> **Dated research log.** This started as a standalone study. The coprocessor now runs next to the MIPS with `--exploratory-copro` and decodes the boot logo, USB photos and movies:
+> [jpd-registers.md](jpd-registers.md), [usb-pendrive.md](usb-pendrive.md), [usb-movie.md](usb-movie.md). Text below is kept as written.
 
 ## Tools
 - `src/cpu/or1k.hpp`: ORBIS32 interpreter (little-endian words, delay slots, tick timer, PIC SPRs 0x4800/0x4802, exceptions 0x500/0x600/0x700/0x800/0xC00/0xE00).

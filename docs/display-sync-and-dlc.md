@@ -1,5 +1,8 @@
 # Original display initialization continuation
 
+> **Dated research log (from 2026-10-11).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `1f79adc` using the existing CPU engine, immutable original SPI dump and original reset path. **No authentic framebuffer or TV frame has been demonstrated.** The furthest run is explicitly exploratory; the additional clock and reset-state assumptions below are not validated hardware behavior.
 
 ## Observed result

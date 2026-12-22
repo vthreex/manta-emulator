@@ -1,5 +1,8 @@
 # Original GE plain rectangles execute into guest RAM
 
+> **Dated research log (from 2026-10-17).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This is a limited raster implementation, **not a connected Manta OSD frame**.
 The original OSD 3 path still needs format C and blended/scaled command `8040`;
 those remain rejected. Connected firmware still stops at HTotal before UI

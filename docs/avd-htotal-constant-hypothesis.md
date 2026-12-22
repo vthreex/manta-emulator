@@ -1,5 +1,8 @@
 # `--exploratory-avd-htotal-constant N`: the connected ZUI main loop iterates (hypothesis, not a TV measurement)
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Continues `e30deb2`. Off by default; requires the absent-HSYNC hypothesis and guarded exploration. Guest writes to the
 two bytes are rejected. Unit-tested (`avdHtotalConstantTests`) and label/guard-tested in
 `tests/diagnostic_options_regression.py`.

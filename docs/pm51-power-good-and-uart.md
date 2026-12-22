@@ -1,5 +1,8 @@
 # PM power-good cross-reference and original UART startup
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 No authentic OSD frame is demonstrated. The default guarded boot still stops
 PM51 at `9B27 / XDATA 0EC2 bits0..2` and MIPS at `80404BF4 / BF001CD1`.
 The new, separately configured experiment executes 3,474 original PM

@@ -1,5 +1,8 @@
 # The blocked 4x33 stretch is bitmap 146, a single-colour strip; exploratory uniform-stretch model
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Evidence: `evidence/zui-bitmap146-resource-trace.json`. Diagnostic connected run (q0 flags + `--diagnostic-vif-cr-lock 0` +
 `--exploratory-avd-htotal-constant 0`), read-only probes `--watch-pc-regs` and `--dump-guest-range`.
 

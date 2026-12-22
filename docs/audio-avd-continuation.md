@@ -1,5 +1,8 @@
 # Audio IDMA and original AVD execution
 
+> **Dated research log (from 2026-10-13).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continuation preserves `2d5e8c5`, both original main CPU engines, the
 DVB-T MCU implementation and the immutable original flash. No OSD is
 claimed. AVD execution is a bounded startup experiment, not completed

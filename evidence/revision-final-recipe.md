@@ -1,4 +1,6 @@
-# Reproduce the latest original-firmware run
+# Reproduce the October 2026 original-firmware run
+
+> **Dated recipe (October 2026)**, kept because its evidence files belong to it. To run the emulator today, see [README.md](../README.md) and [AGENTS.md](../AGENTS.md).
 
 Supply your own immutable original Manta dump. Its required SHA-256 is `d60645b549a456d4193e7b8bf16fc892118cba9489dcabf74848336f6f1030e9` and length is 8,388,624 bytes. The first 8 MiB map as flash; the trailing 16 bytes remain outside chip capacity. Never flash this file back to a TV.
 

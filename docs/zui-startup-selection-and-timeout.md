@@ -1,5 +1,8 @@
 # Original startup screen selection and the numeric-entry timeout
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This continues `e91ec31`. No original firmware, processor engine, physical
 input, HTotal sample, hardware completion or connected guest state is changed.
 The production change is additional opt-in, read-only ZUI observations. The

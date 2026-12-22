@@ -1,5 +1,8 @@
 # HTotal publication and sample interleavings
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This extends `41622e6` with isolated original-instruction tests. No production
 emulator code, connected processor, scheduler, peripheral, register value or
 firmware is changed. It does not resolve the HTotal measurement producer.

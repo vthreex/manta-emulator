@@ -1,5 +1,8 @@
 # AFEC indirect port, source-detect getters, and the complete 32-step SCART slide-in (exploratory)
 
+> **Dated research log (from 2026-10-19).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 Evidence: `evidence/scart-animation-and-afec-port.json`, `evidence/scart-gop-history-*.png`. Everything that draws (bar, text, copies) depends on the EXPLORATORY GE
 models of `zui-surface-presentation-and-glyphs.md` plus the hypotheses below; none of it is Titania4-verified and none of it is panel output.
 

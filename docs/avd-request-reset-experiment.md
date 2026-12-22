@@ -1,5 +1,8 @@
 # AVD request-latch reset experiment and HTotal producer
 
+> **Dated research log (from 2026-10-16).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 This follows `5cea1ba`. It tests a **new, unverified reset hypothesis**. It
 does not identify Titania4 reset values or demonstrate a functioning AVD MCU.
 No authentic OSD pixels exist.

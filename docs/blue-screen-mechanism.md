@@ -1,5 +1,8 @@
 # Blue Screen: what the original firmware does, and what is still missing
 
+**In use today:** every shipped profile draws the background with `--exploratory-video-plane setting`, so Blue Screen On/Off is visible. Which real register makes the blue is still
+unknown.
+
 Method: NO SIGNAL checkpoint, scripted virtual-remote keys, `--watch-guest-access` (per-instruction record of loads/stores to a guest range), `--record-trace`
 differential of MMIO writes, and disassembly of the original code. Nothing is patched or forced.
 

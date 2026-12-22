@@ -1,5 +1,8 @@
 # Original TSP execution and application continuation
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The original uploaded TSP firmware now **executes and supplies the MIPS alive response**. The original MIPS application continues through normal control flow. The first authentic OSD frame is **not achieved**. Results depend on explicitly selected hardware/reset/clock experiments; strict boot uncertainties remain unchanged.
 
 ## Farthest preserved cold run

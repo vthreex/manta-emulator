@@ -1,5 +1,8 @@
 # Original ZUI entry and GOP update boundary
 
+> **Dated research log (from 2026-10-14).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The [timing/resource study](htotal-provenance-and-zui-resources.md) confirms
 the original window-state initializer `8049EE1C` runs with zero window records
 from `804E0D68`. A successful return is not window creation. All 29 actual

@@ -1,5 +1,8 @@
 # Original VIF AGC input boundary
 
+> **Dated research log (from 2026-10-15).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day.
+> What works now: [STATUS.md](STATUS.md).
+
 The PM-domain IR FIFO continuation reaches854,795,034 original MIPS dispatches,
 2,453,934,820 original OpenRISC instructions and38,589 original timer entries.
 ZUI initialization entered/returned once. The state dispatcher, enabled GOP

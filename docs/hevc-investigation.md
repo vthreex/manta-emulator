@@ -1,5 +1,8 @@
 # Optional HEVC pipeline: feasibility investigation
 
+> **Dated research log (from 2026-10-12).** Kept as written: "current", "still stops" and "no OSD" mean the state on that day. There is still no HEVC or DVB-T2. MPEG-2 and H.264 are decoded today by opt-in models: [dtv-demod-model.md](dtv-demod-model.md), [usb-movie.md](usb-movie.md).
+> What works now: [STATUS.md](STATUS.md).
+
 This is a future enhancement. No HEVC decoding, DVB-T2 reception, TS playback or enhanced source mode is implemented. Stock firmware and the original uploaded TSP code remain unchanged.
 
 The recovered TSP code initializes filter-related register state, polls hardware activity and implements MIPS command/response handling. The executed startup demonstrates housekeeping and interprocessor communication, not transport-stream playback or codec decoding. Its original version-response code is distinct from a video decoder. Dedicated demux/filter hardware and separate video/audio decoder interfaces still need emulation. Replacing TSP code alone does not provide an HEVC decoder.
