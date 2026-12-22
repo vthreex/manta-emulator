@@ -44,7 +44,7 @@ End of song: the last block carries its unread length in 2E2A. The next request 
 
 ## Limits
 
-- MPEG audio only. WAV, WMA and AAC files open the player screen but stay silent, because their data reaches the mp3 decoder and is dropped (checked with one file each, no stop).
+- MPEG audio and AAC in ADTS frames (FAAD2, used by movie sound tracks: [usb-movie.md](usb-movie.md)). WAV and WMA files open the player screen but stay silent, because their data is no audio frame the model knows and is dropped (checked with one file each, no stop). A plain .aac file in the MUSIC tab was silent before the AAC decoder was added and was not retried.
 - The last frame (26 ms) can be lost, because the file length is only known in 8-byte lines.
 - Command 3 (resync) and the A/V sync messages used by movies are not modelled. An unmodelled command stops the model and is counted.
 - Volume and mute need `--exploratory-output-gain`.

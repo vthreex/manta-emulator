@@ -830,7 +830,8 @@ void Msd309Machine::attachCopro() {
   if(options_.candidateGe)copro_.geStatusRead=[this]()->std::optional<uint32_t>{
     const auto previous=riu_.stopReason;riu_.stopReason.clear();
     try{
-      const uint32_t value=riu_.read(0x1f20501c,2,copro_.pc(),0xffffu,virtualTime_.cycles(dispatches_));
+      riu_.prepareMaskedRead(0x1f20501c,GeQueue::statusKnown);   // only the modelled bits: with --diagnostic-riu-zero-unknown-reads one unknown bit would zero the count
+      const uint32_t value=riu_.read(0x1f20501c,2,copro_.pc(),GeQueue::statusKnown,virtualTime_.cycles(dispatches_)) & GeQueue::statusKnown;
       const bool failed=!riu_.stopReason.empty();riu_.stopReason=previous;
       if(failed)return {};
       return value;
@@ -1167,7 +1168,7 @@ void Msd309Machine::codeHookFull(uc_engine *, uint64_t a, uint32_t, void *p) {
   if(m.options_.pcSampleEvery && ++m.pcSampleTick_>=m.options_.pcSampleEvery){m.pcSampleTick_=0;++m.pcSamples_[uint32_t(a)];}
   if(!m.options_.fastJit)++m.dispatches_;   // fast mode: the block hook already counted this instruction
   if(!m.options_.fastJit && m.options_.exploratoryCopro && (m.dispatches_ & 0x3fff)==0){
-    const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
+    const bool postBoot = (m.copro_.jpd.completed >= 1 || m.copro_.realtime) && m.dispatches_ >= 650000000ull;
     m.copro_.slice(postBoot);
     m.movieTick();
   }
@@ -1709,7 +1710,7 @@ void Msd309Machine::blockHook(uc_engine *, uint64_t a, uint32_t size, void *p) {
   if (m.options_.previewStore && ((d & ~m.options_.previewMask) != (m.dispatches_ & ~m.options_.previewMask)) && m.previewDue()) m.publishPreviewLive();
   if ((d >> 14) == (m.dispatches_ >> 14)) return;
   if (m.options_.exploratoryCopro) {
-    const bool postBoot = m.copro_.jpd.completed >= 1 && m.dispatches_ >= 650000000ull;
+    const bool postBoot = (m.copro_.jpd.completed >= 1 || m.copro_.realtime) && m.dispatches_ >= 650000000ull;
     m.copro_.slice(postBoot);
     m.movieTick();
   }
