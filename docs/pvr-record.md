@@ -58,3 +58,15 @@ from the firmware's media player and timeshift were not tried.
 * Playback of a recording from the firmware's media player (file-in path, timestamps) and timeshift: not tried.
 * The REC OSD/stop flow while recording, and recording a second time in the same run: not checked.
 * The real PVR timestamp source and byte order, the reset values of PVR_ALL / TS_HEADER / ENDIAN, and the PVR interrupts.
+
+## Playing a recording from USB (2026-12-22, EXPLORATORY)
+
+Needs `--exploratory-copro-media --exploratory-copro-realtime` (plus the usual coprocessor flags). The original player on the coprocessor reads the
+file, feeds it through the TSP file input (`src/peripherals/tsp_filein.hpp`) and drives the MPEG-2 decoder model (`src/peripherals/mvd_copro.hpp`).
+
+- Works in test runs: a REC file plays full screen with picture and sound (587 pictures, 0 decode errors, 0 lost blocks, 0 sound gaps); a plain
+  MPEG-2 `.ts` plays; at the end of the file the player reports "finished" and the TV starts it again, as it does for mp4.
+- The "Unsupported File" at the end came from unanswered questions: file-input queue count (`0x2AFC`), decoder status (`0x34`), flush (`0x7A`),
+  buffers empty (frame info `+0x50` bit 3), first picture shown (sequence info `+0x15`), TSP FIFO empty (`0x2AC8`, the shutdown hang).
+- Assumptions: file-input rate 216 Mbit/s, decoder status values, FIFOs always empty.
+- Not checked: pause, stop key, live DTV after these changes, unit tests. About 41 decode errors per pass on a truncated recording.

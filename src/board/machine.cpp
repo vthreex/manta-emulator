@@ -913,6 +913,9 @@ bool Msd309Machine::coproMediaRead(uint32_t off, unsigned n, uint32_t& v) {
     v = riu_.read(0x1f200000u + off, n, copro_.pc(), full, virtualTime_.cycles(dispatches_));
     const auto failure = riu_.stopReason; riu_.stopReason = previous;
     if (!failure.empty()) throw std::runtime_error("coprocessor TSP read: " + failure);
+    // Output FIFO states, one nibble each for video, audio and second audio (0x8ABC8); the driver waits for 1 after a FIFO reset (0x15DA4) and takes it
+    // as empty. This model hands every packet on at once, so its FIFOs are always empty.
+    if (off <= 0x2ac8 && off + n >= 0x2aca) { const unsigned sh = 8 * (0x2ac8 - off); v = (v & ~(0xfff0u << sh)) | 0x1110u << sh; }
     return true;
   }
   return false;
