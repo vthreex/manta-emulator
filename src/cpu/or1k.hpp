@@ -42,6 +42,12 @@ public:
   uint32_t picmr() const { return picmr_; }
   uint32_t ttcr() const { return ttcr_; }
   void advanceTimer(uint32_t n) { tickTimer(n); }
+  // Cycles until the tick timer matches: 0 = its interrupt is pending already, 0xffffffff = the timer is off.
+  uint32_t untilTick() const {
+    if (!(ttmr_ >> 30)) return 0xffffffffu;
+    const uint32_t period = ttmr_ & 0x0fffffff, now = ttcr_ & 0x0fffffff;
+    return (ttmr_ >> 28) & 1 || now >= period ? 0 : period - now;
+  }
 
   // Execute one instruction (with its delay slot pending semantics). Returns false when halted.
   bool step() {

@@ -26,7 +26,7 @@ struct NativeAccess {
   Riu& riu() { return m.riu_; }
   Copro& copro() { return m.copro_; }
   uint32_t irqLines() const { return m.irqLinesApplied_; }
-  bool remoteWork() const { return !m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_; }
+  bool remoteWork() const { return !m.options_.irScript.empty() || m.options_.remoteQueue || !m.irWaiting_.empty() || !m.sarReleases_.empty() || m.sourceSound_ || m.fileAudio_; }
   uint32_t cpi() const { return m.virtualTime_.cpi(); }
   void restore() { m.restoreSnapshot(m.options_.loadState); }
   bool resumed() const { return m.resumed_; }
@@ -78,6 +78,7 @@ struct NativeAccess {
     return true;
   }
   void serviceRemote() { m.serviceVirtualRemote(); }
+  void movieTick() { m.movieTick(); }   // EXPLORATORY --exploratory-copro-media
   void preview() { m.publishPreviewLive(); }
   bool previewDue() { return m.previewDue(); }
   void finish(uint32_t pc, bool fatal);
@@ -219,6 +220,7 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
   uint64_t prev = r.lastServiceDispatches;
   r.lastServiceDispatches = cur;
   c.last_pc = pc;
+  if (a.options.pcSampleEvery) ++a.m.pcSamples_[pc];   // --pc-sample (DIAGNOSTIC): native run boundaries, unweighted
   if (a.stopped) { c.halt = true; return; }
   if (r.pages.needsService(cur)) r.pages.service(c, cur);
   // the interpreter's hook runs these on exact multiples of 0x4000 dispatches; here on the first run boundary after crossing
@@ -226,20 +228,12 @@ static void after_run(CPU& c, uint32_t pc, void* ctx) {
   if (blocks) {
     if (a.options.exploratoryCopro) {
       auto& cp = a.copro();
-      const uint32_t cpc = cp.pc();
       // Only sleep the OpenRISC idle loop AFTER the boot logo JPEG decode has completed (and boot is past 650M dispatches),
-      // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2.
-      const bool postBoot = cp.jpd.completed >= 1 && cur >= 650000000ull;
-      const bool idleSleep = postBoot && !cp.irqLine2() && cpc >= 0x806bcu && cpc <= 0x807fcu;
-      if (idleSleep) {
-        cp.advanceTimer(blocks * 0x4000);
-      } else if (postBoot) {
-        // Post-boot (e.g. ATV/DTV): run OpenRISC at 1/16 MIPS rate (1024 insns per 16384 MIPS insns) so it stays responsive
-        // to mailbox/TSP interrupts without dragging native MIPS speed from ~330 M/s down to ~7 M/s!
-        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x400);
-      } else {
-        for (uint64_t i = 0; i < blocks; ++i) cp.run(0x4000);
-      }
+      // because MIPS triggers the boot-logo JPD decode via mailbox polling rather than irqLine2. Post-boot busy code runs at 1/16 MIPS rate
+      // so native MIPS speed stays near ~330 M/s (see Copro::slice; --exploratory-copro-realtime changes this).
+      const bool postBoot = (cp.jpd.completed >= 1 || cp.realtime) && cur >= 650000000ull;   // a run from a later save state decodes no logo
+      for (uint64_t i = 0; i < blocks; ++i) cp.slice(postBoot);
+      a.movieTick();
     }
     if (a.remoteWork()) a.serviceRemote();
     c.ext_irq = a.irqLines();
@@ -261,6 +255,7 @@ void NativeAccess::finish(uint32_t pc, bool fatal) {
     f << s << '\n';
   }
   if (!m.options_.exportGopFrame.empty()) m.exportGopFrames();
+  if (!m.options_.dumpRanges.empty()) m.dumpGuestRanges();
   if (!m.options_.gopFrameHistory.empty()) {
     m.publishPreview();
     std::ofstream idx(m.options_.gopFrameHistory / "index.json");

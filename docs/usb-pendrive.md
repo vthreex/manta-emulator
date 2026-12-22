@@ -1,4 +1,4 @@
-# Virtual USB pendrive (`--exploratory-usb-pendrive IMAGE`)
+# Virtual USB pendrive (`--exploratory-usb-pendrive IMAGE|FOLDER`)
 
 EXPLORATORY and opt-in. Strict mode is unchanged (the option is off by default and nothing here runs without it). Everything below that is not
 read from the original firmware is a labelled assumption, **not** a Titania4/MSD309 measurement.
@@ -38,7 +38,8 @@ read from the original firmware is a labelled assumption, **not** a Titania4/MSD
 
 ## Image tool
 
-`python tools/make_pendrive_image.py OUT.img DIR [--size-mib 128]` builds an MBR + FAT32 image (VFAT long names, 2 sectors/cluster) from a folder.
+`python tools/make_pendrive_image.py OUT.img DIR [--size-mib 128] [--cluster-kib 1|2|4|8|16|32]` builds an MBR + FAT32 image (VFAT long names, 1 KiB
+clusters by default) from a folder. The firmware's recorder refuses a 256 MiB stick ("No Disk Space"); use `--size-mib 1024 --cluster-kib 4` or a folder stick for REC.
 
 ## Results (original firmware, no patches)
 
@@ -66,6 +67,8 @@ The preview shows that framebuffer (assumed packed YUV 4:2:2, BT.601 full range,
 the opened photo appears behind the browser: `evidence/usb-photo-mvop-plane-diagnostic.png` (Test_Pattern.jpg: JPEG decoded by the JPD model, stretched by the original GE commands). No MVOP enable bit is modelled, so a stale picture can remain after leaving the viewer.
 
 ## Videos on the stick (session 12, exploratory probe, nothing plays yet)
+
+Outdated: movies play since 2026-12-21, see [usb-movie.md](usb-movie.md).
 Stick with `/MOVIE/*` clips (320x240, 3 s, ffmpeg test sources), media browser MOVIE tab, snapshot flow `copro-ns-vid2` -> `vid2-drivelist` (stick image is part of the snapshot fingerprint: a new stick needs new snapshots).
 * All files are listed. Pressing OK on a file: **H.264/AAC `.mp4` is accepted** (red check mark, no popup); **XviD `.avi`, DivX `.avi`, H.264 `.mkv`, MPEG-2 `.mpg` (MP3/MP2 audio) show the firmware's own "Unsupported File" popup** (`804E4EA0`, called from `804E380C`).
 * With watches on `MDrv_MVD_Init` (`8051145C`), `HAL_MVD_LoadCode` (`80513650`), `MDrv_MVD_SetCodecInfo` (`80512C10`) and "Enter Mvd Page" (`80461858`): **none runs** in any case, so the verdict is software only, before any decoder hardware. The mp4 mark also starts no decoder; the playback key (PLAY) is not identified, a second OK did nothing visible.
@@ -102,3 +105,42 @@ What the original code requires and what had to be modelled:
   transaction (CS rise, WEL latched) when data mode starts; the original sequence proves the boundary (D8 must begin a new command).
 * Live profile adds `--exploratory-bdma-crc-miu` and `--exploratory-bdma-mem-copy`; both are allowed on snapshot load. Summary gains
   `spi_nor_blocked_by_protection` / `spi_nor_status_writes`.
+
+## Folder sticks, eject and export (2026-12-20)
+* `--exploratory-usb-pendrive FOLDER` and `usb-insert=FOLDER` accept a host folder. `src/storage/fat32_stick.hpp buildFolderStick` turns the whole tree
+  into a **2 GiB** MBR + FAT32 disk in memory (partition at LBA 2048, 32 reserved sectors, two FATs, 16 KiB clusters, VFAT long names with unique 8.3
+  aliases). Only metadata and file data are stored; the free tail is sparse (`UsbMassStorage(image, capacityBlocks)`): blocks there read as zero until the
+  guest writes them, so a 2 GiB stick costs what its files cost. The capacity matters: the firmware's PVR checks free space before it records.
+* `usb-eject` (remote function, Qt **Eject** button) unplugs the stick: PORTSC reports the disconnect (CCS 0, CSC 1, PE 0 with PEC, USBSTS port change) and
+  the firmware's own driver sees it go. Another `usb-insert=` is accepted afterwards (the model keeps the UHC registers it already holds).
+* Export: on `usb-eject`, and when the run summary is written while a stick is still in, `fat32::exportNewFiles` walks the FAT32 file system the guest
+  left on the stick and copies every file that does **not** exist on the host yet: into `--exploratory-usb-export DIR` if given, otherwise back into the
+  folder a folder stick was built from. Host files are never overwritten or deleted. This is how the firmware's recordings (`_MSTPVR/*.ts`) come out.
+* Summary `exploratory_usb_pendrive` gains `plugged`, `host_folder`, `folder_files`, `folder_bytes`, `capacity_mib`, `exported` and `export_error`.
+* Snapshots of a folder stick hash the built image, so they resume only with the same folder content (same rule as an image file).
+* Qt Control Centre: **Choose folder…** + **Plug in** sends `usb-insert=FOLDER` (unless MERGE.BIN signing is needed, which still builds an image);
+  **Eject** sends `usb-eject`. The web page still builds an image in the browser (no host folder there).
+* Tests: `core_tests` covers the sparse tail, WRITE(10) into it, unplug/replug, and a folder -> stick -> export round trip (long names, sub-folders,
+  multi-cluster file, no overwrite on a second export).
+
+## Photos from the live profile: thumbnails and full screen (2026-12-21)
+From the site/live NO SIGNAL snapshot, PHOTO thumbnails and the full-screen viewer now work for baseline JPEGs. Flags on top of the live profile
+(the profile's mailbox-ack mmio-bits hypotheses `1f206700`/`1f206728`/`1f206729` must be dropped, as the Qt frontend already does with the real coprocessor):
+`--exploratory-copro --exploratory-copro-jpd --exploratory-copro-zero-unknown-reads --exploratory-ge-yuv-stretch --exploratory-mvop-plane --exploratory-copro-mips-irq 104`
+plus three new or extended EXPLORATORY options, each fixing one observed failure:
+
+| Option | Failure without it (original firmware's own messages) | What it assumes |
+|---|---|---|
+| `--exploratory-copro-uart-pace` | copro UART: `[ImageDecoder] ERROR!! Version Nth Mis-Match (60; 0)`: the decoder's 16-try check of the shared-memory version word (0x8AC0F0) finished before the MIPS had written it, because UART prints took no time | the copro UART reports busy (LSR THRE/TEMT clear) for 160 x divisor core clocks after each byte (UART clocked like the core) |
+| `--exploratory-copro-realtime` | job runs `INITED --> BEFORE WORKING --> WORKING`, then `WORKING --> STOPPED, error: 0x0002` and the TV shows "Unsupported File". MIPS `80438d58..80438dcc` reads shared word 3 (0x8AC00C, the copro heartbeat the copro bumps every 300 copro-ms at `6e40..74d0`) once per poll and sends stop (class 0x2B cmd 0x12) after 5 polls without change | the host's post-boot speed policy skipped the copro idle loop without servicing its tick interrupt, so the copro millisecond clock stood still. With this the idle loop runs 0x400 instructions per 0x4000 MIPS dispatches (enough to take the tick) and the rest is added to its timer; busy code runs 1:1. Measured cost: 1.8B-dispatch live run 23.6 s -> 25.1 s |
+| `--exploratory-ge-pitch-wrap` (extended from blend copy to plain BitBlt) | slideshow wipe transition: strict stop "GE BitBlt exceeds programmed pitch (dst right 1920 pitch 3840 ...)" | hypothesis B5: a row past the pitch is addressed linearly (counted in `ge_bitblt_pitch_wraps`) |
+| `--exploratory-ge-pitch-wrap` (also B6) | slideshow mosaic transition: strict stop "GE BitBlt coordinate outside corroborated field (dst 1800,1020..1919,1011 src 1800,1020 120x65523 ...)": a last tile with bottom < top and the library's height-5 source height | hypothesis B6: such an inverted rectangle draws nothing (counted in `ge_bitblt_inverted_skips`) |
+
+The JPD model (`src/peripherals/jpd.hpp`) now also takes Y sampling 2x1 (4:2:2), 1x1 (4:4:4) and 1x2, and scale codes 2 and 3 (1/4, 1/8: the driver uses 1/4 for a 4032x3024 photo -> 1008x756).
+Copro mailbox meaning, from the copro's own task loop (`0x4ac0` maps the command to an event bit): class 0x2B cmd 0x10 = init, 0x11 = start decode, 0x12 = stop; replies 0x80 header info, 0x81 started, 0x82 stopped.
+STOPPED error 0x0001 = decode done (`[Still Image] Decode done.`), 0x0002 = stopped by the MIPS while working.
+
+Checked (evidence/usb-photo/): 640x480 4:2:0 (thumbnail, info box, full screen), 800x600 4:2:2 and 4:4:4, 4032x3024 4:2:0 at 1/4, all full screen;
+`before-unsupported-file.png` is the same 4:2:0 file without the new options.
+Not working / not modelled: progressive JPEGs (the firmware's software path feeds the JPD something the model rejects: "JPD: invalid Huffman code", then the MIPS restarts the copro);
+a JPEG with every component sampled 1x2 (ffmpeg `yuvj444p` output here) is refused by the original decoder itself (`[JPEG] init error, -226`), not by the model.

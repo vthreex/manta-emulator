@@ -32,15 +32,16 @@ static std::string stateFingerprint(const std::vector<std::string> &args, std::s
     // fingerprint meant that copying a snapshot or moving the repository made every checkpoint unloadable. The file's
     // CONTENT still matters; --firmware is handled the same way (excluded here, its digest checked separately), and the
     // policy/pendrive images are labelled hypotheses whose content digest is not yet part of the check.
-    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
-    "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
+    "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
+    "--exploratory-copro-dump-start", "--diagnostic-copro-watch-pc", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
     // Run-length budgets: the same class as --max-instructions above (how far this run goes, not what the hardware is).
     "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget",
     // Side-core scheduling ratios: re-applied after the restore, exactly like --or1k-dispatch-divider.
     "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
     "--audio-wav", "--diagnostic-audio-idma-dump"};
   static const std::set<std::string> flags = {"--exploratory-menu-no-autoexit", "--exploratory-gop-black-colorkey-edge", "--exploratory-skip-zui-timers", "--exploratory-gop-black-colorkey", "--save-state-stop", "--exploratory-fast-jit", "--state-digest", "--load-state-allow-extra-options", "--headless", "--window-smoke-test",
-    "--exploratory-dtv-audio", "--exploratory-source-sound", "--exploratory-output-gain", "--no-audio-out"};   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
+    "--exploratory-dtv-audio", "--exploratory-source-sound", "--exploratory-output-gain", "--no-audio-out",   // audio: an output model only (it observes the TS input; nothing is answered to the guest)
+    "--exploratory-pm51-standby"};   // inert until the firmware's own standby handoff (no state of its own before that), so it may join a checkpoint
   std::string canonical;
   for (size_t i = 1; i < args.size(); ++i) {
     if(args[i]=="--exploratory-gop-indexed-preview" || args[i]=="--diagnostic-copro-boundary-stop")continue; // presentation/debugger only
@@ -96,6 +97,8 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryAudioDsp = true;
       else if (a == "--exploratory-output-gain")
         o.exploratoryOutputGain = true;
+      else if (a == "--exploratory-file-audio")
+        o.exploratoryFileAudio = true;
       else if (a == "--exploratory-source-sound")
         o.exploratorySourceSound = true;
       else if (a == "--diagnostic-audio-idma-dump")
@@ -153,6 +156,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--exploratory-copro")o.exploratoryCopro=true;
       else if (a == "--exploratory-copro-seq"){o.exploratoryCoproSeqLo=uint32_t(std::stoul(value(i),nullptr,0));o.exploratoryCoproSeqHi=uint32_t(std::stoul(value(i),nullptr,0));}
       else if (a == "--exploratory-copro-capture")o.exploratoryCoproCapture=uint32_t(std::stoul(value(i),nullptr,0));
+      else if (a == "--diagnostic-copro-watch-pc"){std::stringstream l(value(i));for(std::string t;std::getline(l,t,',');)o.diagnosticCoproWatchPc.push_back(uint32_t(std::stoul(t,nullptr,16)));}
       else if (a == "--exploratory-copro-watch")o.exploratoryCoproWatch=uint32_t(std::stoul(value(i),nullptr,0));
       else if (a == "--exploratory-ge-yuv-stretch")o.exploratoryGeYuvStretch=true;
       else if (a == "--exploratory-bdma-crc-miu")o.exploratoryBdmaCrcMiu=true;
@@ -189,6 +193,9 @@ static int appMain(const std::vector<std::string> &args) {
       else if (a == "--diagnostic-riu-zero-unknown-reads")o.exploratoryRiuZeroUnknown=true;
       else if (a == "--exploratory-copro-jpd")o.exploratoryCoproJpd=true;
       else if (a == "--exploratory-copro-jpd-dump")o.exploratoryCoproJpdDump=value(i);
+      else if (a == "--exploratory-copro-media")o.exploratoryCoproMedia=true;
+      else if (a == "--exploratory-copro-uart-pace")o.exploratoryCoproUartPace=true;
+      else if (a == "--exploratory-copro-realtime")o.exploratoryCoproRealtime=true;
       else if (a == "--exploratory-copro-mips-irq")o.exploratoryCoproMipsIrq=std::stoi(value(i),nullptr,0);
       else if (a == "--exploratory-copro-dump-start")o.exploratoryCoproDumpStart=value(i);
       else if (a == "--exploratory-copro-zero-unknown-reads")o.exploratoryCoproZeroUnknown=true;
@@ -284,6 +291,7 @@ static int appMain(const std::vector<std::string> &args) {
       else if(a=="--no-loop-skip")o.noLoopSkip=true;
       else if(a=="--exploratory-fast-jit")o.fastJit=true;
       else if(a=="--exploratory-usb-pendrive")o.exploratoryUsbPendrive=value(i);
+      else if(a=="--exploratory-usb-export")o.exploratoryUsbExport=value(i);
       else if(a=="--exploratory-ge-fill-ignore-reg00"){auto v=std::stoul(value(i),nullptr,0);if(v==0||(v&1)||(v&~0x8006ul))throw std::runtime_error("--exploratory-ge-fill-ignore-reg00 takes a mask within bits 1, 2 and 15 of GE register 00");o.exploratoryGeFillIgnoredReg00=unsigned(v);}
       else if(a=="--exploratory-ge-height5-full-copy")o.exploratoryGeHeight5Full=true;
       else if(a=="--exploratory-ge-copy-snapshot")o.exploratoryGeCopySnapshot=true;
@@ -323,6 +331,7 @@ static int appMain(const std::vector<std::string> &args) {
         o.exploratoryVifRevision=int(n);
       }
       else if(a=="--exploratory-ci-detect-high")o.exploratoryCiDetectHigh=true;
+      else if(a=="--exploratory-pm51-standby")o.exploratoryPm51Standby=true;
       else if(a=="--exploratory-pq-sram-idle")o.exploratoryPqSramIdle=true;
       else if(a=="--exploratory-pq-disabled-ports")o.exploratoryPqDisabledPorts=true;
       else if (a == "--exploratory-scmi-format-byte"){
@@ -484,6 +493,8 @@ static int appMain(const std::vector<std::string> &args) {
       }
       else if (a == "--exploratory-tsp-dma-shift") { auto n = std::stoul(value(i)); if (n < 6 || n > 8) throw std::runtime_error("--exploratory-tsp-dma-shift must be 6..8"); o.tspDmaShift = unsigned(n); }
       else if (a == "--exploratory-bdma-mem-copy") o.exploratoryBdmaMemCopy = true;
+      else if (a == "--exploratory-bdma-kseg-addr") o.exploratoryBdmaKsegAddr = true;
+      else if (a == "--exploratory-tsp-pvr") o.exploratoryTspPvr = true;
       else if (a == "--exploratory-gop-surface") {
         auto spec = value(i); unsigned w = 0, h = 0, p = 0; char* end = nullptr;
         bool reg = !spec.empty() && spec[0] == 'r';
@@ -532,6 +543,8 @@ static int appMain(const std::vector<std::string> &args) {
                "--exploratory-copro: EXPLORATORY run the original multimedia coprocessor image (OpenRISC) after the guest releases it; unknown registers stop it\n"
                "--exploratory-copro-mips-irq N: EXPLORATORY raise MIPS FIQ hardware interrupt N (32..63 or 96..127) when the coprocessor replies; needs the IRQ-capable engine\n"
                "--exploratory-ge-yuv-stretch: EXPLORATORY nearest stretch for packed YUV422 (format 0xE); needs --exploratory-ge-uniform-stretch\n"
+               "--exploratory-tsp-pvr: EXPLORATORY TSP PVR record engine: while the firmware enables PVR, input packets of PIDs it marked for recording (or all, PVR_ALL) are written to its ping-pong record buffer and the write pointer advances; buffer interrupts not raised; needs --exploratory-dtv-demod --candidate-tsp-packets\n"
+               "--exploratory-bdma-kseg-addr: EXPLORATORY HYPOTHESIS: BDMA MIU0 copies (mode 0x3030) whose source and destination are KSEG0/KSEG1 CPU addresses decode to the low 29 bits (the firmware's REC path programs 0xa3xxxxxx); requires --exploratory-bdma-mem-copy\n"
                "--exploratory-bdma-crc-miu: EXPLORATORY BDMA CRC32 over a DRAM source (mode 0x330 inferred from the original field layout, not verified)\n"
                "--exploratory-atv-signal pal: EXPLORATORY PAL (625/50) analog input for the AVD MCU: field events, line counter and HTotal derived from the PAL timing model; other AFEC bytes read as labelled zero fixtures; needs the AVD shared run, no absent-input flags\n"
                "--exploratory-atv-picture: EXPLORATORY preview only: show the generated PAL colour bars, decoded by a host-side decoder model, as the video plane (needs --exploratory-atv-signal pal)\n"
@@ -539,13 +552,18 @@ static int appMain(const std::vector<std::string> &args) {
                "--gop-history-interval-log2 N: DIAGNOSTIC: with --gop-frame-history compose the preview every 2^N dispatches (default 14; larger = much faster, coarser timeline)\n"
                "--exploratory-mvop-plane: EXPLORATORY preview only: show the MVOP-programmed framebuffer (packed YUV 4:2:2 assumed) behind the GOP layers\n"
                "--diagnostic-riu-zero-unknown-reads: LABELLED HYPOTHESIS, DIAGNOSTIC ONLY: any never-defined MIPS-visible register reads as 0 (addresses listed in the summary); invalidates strict evidence\n"
-               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline 4:2:0, scale 1/1 and 1/2); unsupported configurations stop it\n"
+               "--diagnostic-copro-watch-pc HEX,HEX: READ-ONLY; log the coprocessor registers each time one of these PCs executes (first 4000 hits, summary pc_watch_log)\n"
+               "--exploratory-copro-media: EXPLORATORY media path of the original movie player on the coprocessor: its TSP register accesses reach the board's TSP model and its H.264 decoder (HVD) is answered by a host-side model (docs/usb-movie.md)\n"
+               "--exploratory-copro-realtime: EXPLORATORY after boot the host skips the coprocessor idle loop without servicing its tick interrupt and runs busy code at 1/16 rate, so its millisecond clock stalls; with this the idle loop still takes its ticks and busy code runs 1:1 (needed for USB photo decodes: the media player cancels a job when the 300 ms heartbeat stops)\n"
+               "--exploratory-copro-uart-pace: EXPLORATORY coprocessor UART reports busy for one character time after each byte (hypothesis: UART clocked like the core); without it prints take no time and the image decoder's shared-memory version retry loop gives up early\n"
+               "--exploratory-copro-jpd: EXPLORATORY model of the coprocessor JPEG decoder block (baseline Y sampling 1x1/2x1/1x2/2x2, scale 1/1..1/8); unsupported configurations stop it\n"
                "--exploratory-copro-zero-unknown-reads: LABELLED HYPOTHESIS, unknown coprocessor registers read as 0\n"
                "--candidate-copro-riu: connect the original multimedia CPU to board RIU models with invalid-bit tracking; no blanket-zero reads\n"
                "--diagnostic-copro-boundary-stop: debugger halt when original multimedia code reaches an unresolved hardware boundary\n"
                "--exploratory-dtv-stations 'MHz|bandwidth|FILE.ts[;...]' or off: IDEAL RF HYPOTHESIS, no OFDM/ADC/timing calibration; silicon lock/TPS fields only, never FEC software state or channels\n"
                "--exploratory-dtv-audio: EXPLORATORY audio output (needs --exploratory-dtv-demod): the MPEG audio PID the ORIGINAL firmware routes to its audio decoder (TSP filter destination 10) is decoded by minimp3 and played on the host sound device; the audio DSP is not emulated, firmware volume/mute are not applied\n"
                "--exploratory-source-sound: EXPLORATORY sound for ATV and the analog inputs: the remote function source-sound=SRC[=FILE.wav|FILE.mp3|tone] (SRC atv, av1, av2, svideo, scart, ypbpr, vga; =off unplugs) sets a host sound per source; it plays only while the ORIGINAL firmware routes that source to its audio input mux and unmutes its speaker (docs/source-sound-model.md); the audio DSP is not emulated, firmware volume is not applied\n"
+               "--exploratory-file-audio: EXPLORATORY decoder DSP model for MPEG audio files (MUSIC tab): the ORIGINAL firmware copies the file into the decoder's DRAM ring and starts/pauses/stops it; the bytes are decoded by minimp3 on the host instead of the DSP program; needs --candidate-audio-idma and --candidate-miu (docs/file-audio-model.md)\n"
                "--exploratory-audio-dsp: EXPLORATORY: run the ORIGINAL firmware's own sound-effects DSP program (uploaded through IDMA port 0, needs --candidate-audio-idma) on an interpreted 24-bit ADSP-218x-style core with MStar extensions; it starts when the loader writes PM word 0 (or restarts from the uploaded program after a state load) and talks to the MIPS through the mailbox registers (E3 load ack, F3 handshake). ISA extensions, mailbox byte order and DMA completion are hypotheses (docs/audio-dsp-core.md); the decoder DSP is not run\n"
                "--exploratory-output-gain: EXPLORATORY speaker gain stage for --exploratory-dtv-audio / --exploratory-source-sound: applies the ORIGINAL firmware's own speaker volume and mute writes (1F225B18 vol1 + mute bit, 1F225B50 vol2) as attenuation, so VOL+/VOL-/MUTE are heard; the dB law (1 dB per step, 0x0C = 0 dB, 1/8 dB fraction) is inferred from the firmware's volume tables, not measured (docs/audio-dsp-core.md)\n"
                "--audio-wav FILE: write the --exploratory-dtv-audio / --exploratory-source-sound output (48 kHz 16-bit stereo, on the virtual clock) to a WAV file\n"
@@ -602,6 +620,8 @@ static int appMain(const std::vector<std::string> &args) {
                 "--diagnostic-restore-by-identity-branch: DIAGNOSTIC ONLY: SerFlash write routine 8053CB80 branch whose both arms restore ISP 1C8 bit 2 to its tested value; requires --candidate-spi-nor-write\n"
                 "--exploratory-provenance-extensions: opt-in generic extensions of the unknown-bit tracking: an identity read-write-back of an unknown register byte (LBU/ANDI FF/SB to the same address) and bit-field INS keep their bit identities instead of stopping; off by default so the strict boot stays byte-identical; requires guarded exploration\n"
                 "--exploratory-usb-no-device: HYPOTHESIS: a guest-powered USB port-0 PHY with no device attached shows SE0, so USBC+0x10 line-state bits 7:6 read 0; all other USBC bits stay invalid; requires guarded exploration\n"
+                "--exploratory-usb-pendrive IMAGE|FOLDER: EXPLORATORY USB host (EHCI) + bulk-only mass-storage stick on port 0; a FOLDER becomes a 2 GiB FAT32 stick built in memory (free tail sparse). Remote functions usb-insert=IMAGE|FOLDER and usb-eject hot plug it; requires guarded exploration\n"
+                "--exploratory-usb-export DIR: copy NEW files the guest wrote on the stick (e.g. /_MSTPVR recordings) to DIR on usb-eject and at the summary; folder sticks default to their own folder; never overwrites\n"
                 "--diagnostic-usb-unpowered-dplus N: BRACKETING DIAGNOSTIC (run 0 and 1), not a reset value: line-state D+ (USBC+0x10 bit 6) of a USB port whose PHY the guest powered down; requires guarded exploration\n"
                 "--diagnostic-htotal-branch-join: DIAGNOSTIC ONLY, not hardware behavior: execute both original outcomes of the HTotal comparison at 80501BFC separately, mark every differing RAM cell/register unknown, resume at the join 80501758\n"
                 "--candidate-ge-bitblt: opt-in plain same-format RGB565/ARGB8888 0040 copies; requires GE queues; stretch/format C/alpha remain guarded\n"
@@ -649,6 +669,7 @@ static int appMain(const std::vector<std::string> &args) {
                 "--osd-probes: original ZUI state, graphics context, font renderer and window-creation entry traces\n"
                 "--zui-flow-probes: hash-verified, read-only ZUI state/queue observations; no input or CPU control changes\n"
                 "--exploratory-ci-detect-high: external CI detect bit2 high fixture; board polarity unverified, no module or acknowledgment\n"
+                "--exploratory-pm51-standby: EXPLORATORY standby: answer the firmware's PM51 standby handshake (1F001C48 = 2), black the panel, and treat POWER in standby as a whole-chip reset (wake); the PM51 standby program itself is not emulated\n"
                "--exploratory-analog-disconnected: external no-analog-input fixture supplies NORMAL Euro/Australia detection status only; positive patterns/timing unsupported\n"
                "--exploratory-avd-no-hsync: separate disconnected AFEC bit14 hypothesis; no READY value, other status/force modes/latency unresolved\n"
                "--exploratory-vif-chip-revision-byte N: separate unverified immutable revision byte at3D9D, not fetch3C05 or a ready status\n"

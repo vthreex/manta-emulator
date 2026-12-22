@@ -440,7 +440,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
       // them here is what lets a checkpoint survive a repository move or a changed budget.
       for (const char* opt : {"--or1k-dispatch-divider", "--exploratory-tsp-packet-cycles", "--exploratory-dtv-stations",
                               "--avd-dispatch-divider", "--vd-dispatch-divider", "--exploratory-dvbt-timer-divider",
-                              "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-input-picture",
+                              "--opaque-read-policy", "--exploratory-usb-pendrive", "--exploratory-usb-export", "--exploratory-input-picture",
                               "--exploratory-copro-dump-start", "--exploratory-copro-jpd-dump", "--diagnostic-dram-dump",
                               "--max-avd-instructions", "--max-or1k-instructions", "--max-vd-instructions", "--pm51-instruction-budget"})
         for (size_t k = 0; k < oldLines.size();) if (oldLines[k] == opt) oldLines.erase(oldLines.begin() + k, oldLines.begin() + std::min(oldLines.size(), k + 2)); else ++k;
@@ -526,6 +526,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
   }
   { auto& s = find(sections, "flash"); Ar a(s.bytes.data(), s.bytes.size()); ioClass(a, flash_); }
   { auto& s = find(sections, "riu"); Ar a(s.bytes.data(), s.bytes.size()); ioClass(a, riu_); }
+  vbiClockStarted_ = false;   // EXPLORATORY VBI feed: restart its field clock; its slot position is the restored 0x6E79/7C register
   for(auto& s:sections)if(s.name=="tsp-packets"){
     if(!riu_.candidateTspPackets)throw SnapshotError("snapshot has TSP packet input but --candidate-tsp-packets is absent");
     Ar a(s.bytes.data(),s.bytes.size());riu_.tspTransport.serialize(a);if(a.remaining())throw SnapshotError("TSP packet state has trailing data");
@@ -590,7 +591,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if (t == "--exploratory-ge-pitch-wrap") continue;   // stateless decode rule (HYPOTHESIS B5), set from the options; its counter starts at 0 after a restore
     // Coprocessor / JPD / FIQ / YUV-stretch / zero-unknown diagnostics: all read at run time, none has state in the snapshot (the coprocessor model refuses a snapshot taken
     // after the guest released the core).
-    if (t == "--exploratory-copro" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||
+    if (t == "--exploratory-copro" || t == "--exploratory-copro-uart-pace" || t == "--exploratory-copro-realtime" || t == "--exploratory-copro-media" || t == "--exploratory-file-audio" || t == "--exploratory-copro-zero-unknown-reads" || t == "--exploratory-copro-jpd" || t == "--exploratory-ge-yuv-stretch" || t == "--exploratory-bdma-crc-miu" || t == "--exploratory-bdma-mem-copy" || t == "--exploratory-bdma-kseg-addr" || t == "--exploratory-tsp-pvr" || t == "--exploratory-atv-picture" || t == "--native-cpu" ||
         t == "--diagnostic-riu-zero-unknown-reads" || t == "--fast-mmio") continue;
     if (t == "--exploratory-copro-mips-irq" || t == "--exploratory-copro-jpd-dump" || t == "--exploratory-copro-capture" || t == "--exploratory-copro-watch" ||
         t == "--exploratory-copro-dump-start") { ++i; continue; }
@@ -610,6 +611,7 @@ void Msd309Machine::restoreSnapshot(const std::filesystem::path& path) {
     if (t == "--exploratory-audio-dsp") { riu_.exploratoryAudioDsp = true; continue; }
     if (t == "--diagnostic-usb-save-image") { ++i; continue; }
     if (t == "--diagnostic-dram-dump") { i += 3; continue; }
+    if (t == "--exploratory-usb-export") { ++i; continue; }      // host output folder only
     if (t == "--exploratory-usb-pendrive") { ++i; continue; }   // read at run time (device model is created after the restore)   // read from the options at run time
     if (t == "--exploratory-mmio-bits") { ++i; continue; }                                       // merged into the restored hypothesis list
     if (t == "--diagnostic-vif-cr-lock" && i + 1 < extraTokens.size()) {

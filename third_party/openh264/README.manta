@@ -1,0 +1,6 @@
+OpenH264 decoder (BSD-2-Clause, see LICENSE), from https://github.com/cisco/openh264
+commit d6f1960cdd746f6dc2702d90a4162d483b932782 (2026-12-16).
+Only the decoder and the shared "common" C++ sources and headers are vendored, unchanged. The assembly files are left out, so every
+platform uses the portable C++ paths (no nasm needed).
+Used by src/video/h264_video.* as the EXPLORATORY model of the MStar HVD (H.264 decoder) output of the USB movie player.
+Not supported by this decoder: interlaced (field/MBAFF) streams, 10-bit, 4:2:2 and 4:4:4.

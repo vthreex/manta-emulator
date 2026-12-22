@@ -45,6 +45,17 @@ Nothing here is a measurement of a real remote; names are behavioural.
   around `0x1F002030`.
 * **Not reached**: standby display shut-off, GOP window disable, wake-up. No claim about standby/wake behaviour is made.
 
+## Standby handoff and wake (2026-12-20, EXPLORATORY)
+
+Running the routine to its end on the native engine shows where it waits: after the PM register writes at `805478E4..80547924`
+(`1F002020..2C`, `1F0021F0`, `1F001CA8`, then **1, 0, 0x10 to byte `1F001CA5`**) it prints `Wait for PM51 standby...........` and
+polls the halfword `1F001C48` (PM XDATA `0E24`) at `8054793C` until it reads **2**, then prints `PM51 run ok...........`. The PM51
+model has been stuck at `574F / 0E6A` since boot, so nothing answers. `--exploratory-pm51-standby` (opt-in, HYPOTHESIS) answers 2
+once the 1/0/0x10 handoff is seen, treats the main SoC as powered off (black panel, keys ignored) and turns POWER (raw `0x0A`) into
+a whole-chip reset stop; the front-ends then boot the TV again with the flash it wrote. Not modelled: the PM51 standby program
+itself, the real power-rail sequencing, wake sources other than POWER (RTC timer, keypad), and resuming the last source (a real
+set boots too, so the firmware decides that from its own settings).
+
 ## Next steps (evidence-backed)
 
 1. Bracket the discarded first load in the PM RMW helper (`80547324`, result overwritten at `80547334`) as was done for the

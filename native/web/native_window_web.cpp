@@ -6,3 +6,14 @@ namespace manta {
 std::wstring pickFirmware() { return L""; }
 void nativeWindow(const std::string&, bool, std::shared_ptr<GopPreviewStore>, const PreviewWindowOptions&) {}
 }  // namespace manta
+
+// openh264's decoder thread helpers call sem_timedwait, which the single-threaded Emscripten libc lacks.
+// The browser build runs the decoder with no worker threads, so a timed wait can only succeed if the
+// semaphore is already posted; otherwise it times out at once (nothing else could post it meanwhile).
+#include <semaphore.h>
+#include <cerrno>
+extern "C" int sem_timedwait(sem_t* s, const struct timespec*) {
+    if (sem_trywait(s) == 0) return 0;
+    errno = ETIMEDOUT;
+    return -1;
+}

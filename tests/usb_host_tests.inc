@@ -103,4 +103,52 @@ void usbHostTests(){
     UsbHost g;g.attach(makeImage());{snap::Ar a(bytes.data(),bytes.size());g.serialize(a);}
     require(g.transactions==h.transactions && g.cmd()==h.cmd() && g.status()==h.status(),"controller state survives a snapshot round trip");
   }
+  // ---- sparse stick (host-folder sticks): blocks past the stored image read zero, take guest writes, keep the capacity ----
+  {
+    UsbMassStorage d(makeImage(), 4096);
+    require(d.blocks()==4096,"sparse stick reports the requested capacity, not the stored image size");
+    std::vector<uint8_t> b(512,0xEE);
+    d.read(1000,1,b.data());
+    require(std::all_of(b.begin(),b.end(),[](uint8_t x){return x==0;}),"a block of the sparse tail reads as zero");
+    auto cbw=[&](uint32_t tag,uint32_t len,bool in,std::initializer_list<uint8_t> cb){
+      std::vector<uint8_t> c(31,0);c[0]='U';c[1]='S';c[2]='B';c[3]='C';for(int i=0;i<4;++i){c[4+i]=uint8_t(tag>>(8*i));c[8+i]=uint8_t(len>>(8*i));}
+      c[12]=in?0x80:0;c[14]=uint8_t(cb.size());size_t i=15;for(auto x:cb)c[i++]=x;return c;};
+    d.bulkOut(cbw(9,512,false,{0x2a,0,0,0,0x0f,0xa0,0,0,1,0}));   // WRITE(10) LBA 4000
+    d.bulkOut(std::vector<uint8_t>(512,0x5A));
+    for(int g=0;g<8 && !d.bulkIn(512).empty();++g){}
+    d.read(4000,1,b.data());
+    require(b[0]==0x5A && b[511]==0x5A && d.writtenBlocks==1,"a guest WRITE(10) into the sparse tail is kept and read back");
+    require(d.image().size()==4096ull*512 && d.image()[4000*512]==0x5A,"image() expands the sparse stick with the guest's writes");
+  }
+  // ---- unplug / replug at the port ----
+  {
+    UsbHost h;h.attach(makeImage());
+    require(h.plugged(),"an attached stick is plugged");
+    h.unplug();
+    require(!h.plugged() && h.enabled() && h.device(),"unplug keeps the device contents (for the export) but reports it removed");
+    h.attach(makeImage());
+    require(h.plugged(),"a stick can be inserted again after an unplug");
+  }
+  // ---- host folder -> FAT32 stick -> export round trip ----
+  {
+    namespace fs=std::filesystem;
+    const fs::path base=fs::temp_directory_path()/("manta_fat32_test_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::remove_all(base);fs::create_directories(base/"src"/"Long folder name");
+    {std::ofstream(base/"src"/"readme.txt")<<"hello";}
+    {std::ofstream f(base/"src"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary);std::string big(70000,'x');for(size_t i=0;i<big.size();++i)big[i]=char(i*7);f<<big;}
+    auto stick=fat32::buildFolderStick(base/"src",2048);
+    require(stick.files==2 && stick.bytes==70005 && stick.capacityBlocks==2048ull*2048 && stick.image.size()<4u<<20,
+      "a host folder becomes a 2 GiB FAT32 stick whose stored part holds only metadata and file data");
+    UsbMassStorage d(std::move(stick.image),stick.capacityBlocks);
+    auto out=fat32::exportNewFiles([&](uint64_t lba,uint32_t n,uint8_t* dst){d.read(lba,n,dst);},base/"dst");
+    std::string x,y;
+    {   // closed before remove_all: Windows cannot delete a file that is still open
+      std::ifstream a(base/"dst"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary),c(base/"src"/"Long folder name"/"holiday picture 2026.jpg",std::ios::binary);
+      x.assign(std::istreambuf_iterator<char>(a),{});y.assign(std::istreambuf_iterator<char>(c),{});
+    }
+    require(out.size()==2 && x==y && fs::file_size(base/"dst"/"readme.txt")==5,"exporting the stick reproduces the folder (long names, sub-folders, multi-cluster files)");
+    auto again=fat32::exportNewFiles([&](uint64_t lba,uint32_t n,uint8_t* dst){d.read(lba,n,dst);},base/"dst");
+    require(again.empty(),"a second export copies nothing: existing host files are never overwritten");
+    fs::remove_all(base);
+  }
 }

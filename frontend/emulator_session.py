@@ -149,7 +149,9 @@ def binary_capabilities(exe_path):
             '--avd-dispatch-divider', '--vd-dispatch-divider', '--fast-mmio', '--sar-keymap', '--exploratory-ir-period-receiver',
             '--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads',
             '--exploratory-ge-yuv-stretch', '--exploratory-copro-mips-irq', '--exploratory-mvop-plane', '--exploratory-dtv-audio',
-            '--exploratory-source-sound', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain',
+            '--exploratory-source-sound', '--exploratory-file-audio', '--exploratory-ge-pitch-wrap', '--exploratory-output-gain',
+            '--exploratory-pm51-standby', '--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr',
+            '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-copro-media',
         ):
             if flag.encode('ascii') in blob:
                 caps.add(flag)
@@ -515,6 +517,9 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         args.append('--exploratory-ge-pitch-wrap')
     if '--exploratory-bdma-crc-miu' in caps and '--exploratory-bdma-crc-miu' not in args:
         args.append('--exploratory-bdma-crc-miu')
+    # EXPLORATORY standby: POWER puts the set into the firmware's own standby (panel off); POWER again wakes it (the app restarts the TV)
+    if '--exploratory-pm51-standby' in caps and '--exploratory-pm51-standby' not in args:
+        args.append('--exploratory-pm51-standby')
     if '--exploratory-bdma-mem-copy' in caps and '--exploratory-bdma-mem-copy' not in args:
         args.append('--exploratory-bdma-mem-copy')
     if '--exploratory-pll-tuner' in caps and '--exploratory-pll-tuner' not in args:
@@ -529,8 +534,14 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
             args.append('--exploratory-output-gain')   # EXPLORATORY: the firmware's own speaker volume/mute applied to the sound (src/audio/output_gain.hpp)
         if '--exploratory-provenance-extensions' in caps and '--exploratory-provenance-extensions' not in args:
             args.append('--exploratory-provenance-extensions')
+        # EXPLORATORY REC (docs/pvr-record.md): the firmware's own PVR writes _MSTPVR/*.ts to the USB stick
+        for f in ('--exploratory-bdma-kseg-addr', '--exploratory-tsp-pvr'):
+            if f in caps and f not in args:
+                args.append(f)
         if '--exploratory-source-sound' in caps and '--exploratory-source-sound' not in args:
             args.append('--exploratory-source-sound')   # EXPLORATORY: source-sound=SRC[=FILE|tone] remote function (src/audio/source_sound.hpp); silent until plugged
+        if '--exploratory-file-audio' in caps and '--exploratory-file-audio' not in args:
+            args.append('--exploratory-file-audio')   # EXPLORATORY: decoder DSP model for mp3 files in the MUSIC tab (src/audio/file_audio.hpp)
         use_real_copro = st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps
         for h in ['1f225dd8:ff:00+init', '1f225cbc:ff:00+init', '1f206728:ff:00+ack', '1f206729:ff:00+ack', '1f004074:ff:00+init', '1f004075:ff:00+init', '1f203600:ff:00+init', '1f203601:ff:00+init', '1f225cb0:ff:00+init', '1f205e78:ff:00+init@1', '1f205e79:f4:00+init@1', '1f203fe1:01:01+rmw', '1f206700:01:00+ack']:
             if use_real_copro and h.startswith(('1f206700:', '1f206728:', '1f206729:')):
@@ -614,7 +625,11 @@ def build_command(st: Settings, shm_name: str, apply_user_removals: bool = True)
         elif (not unverified_image or code_matches_original(fw)) and '--native-cold-boot' in caps:
             args += ['--native-cpu', '--native-cold-boot']
     if st.boot_logo and '--exploratory-copro' in caps and '--exploratory-copro-jpd' in caps:
-        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane'):
+        # --exploratory-copro-uart-pace / --exploratory-copro-realtime: needed for USB photos (the decoder's version check and the media player's
+        # 300 ms coprocessor heartbeat); --exploratory-ge-pitch-wrap covers the photo slideshow's wipe transition.
+        for fl in ('--exploratory-copro', '--exploratory-copro-jpd', '--exploratory-copro-zero-unknown-reads', '--exploratory-ge-yuv-stretch', '--exploratory-mvop-plane',
+                   '--exploratory-copro-uart-pace', '--exploratory-copro-realtime', '--exploratory-ge-pitch-wrap',
+                   '--exploratory-copro-media'):   # movies and recordings from USB (docs/usb-movie.md)
             if fl in caps and fl not in args:
                 args.append(fl)
         if '--exploratory-copro-mips-irq' in caps and '--exploratory-copro-mips-irq' not in args:
@@ -752,6 +767,7 @@ def load_keymap_functions(board='manta'):
 class Session(QObject):
     log = Signal(str)
     state = Signal(str)            # idle | starting | running | stopped
+    power_on = Signal()            # the firmware asked for a whole-chip reset (PM51 wake after standby, or after a USB update): start again
     frame = Signal(QImage)
     info = Signal(str, str, int)   # label, description, flags
     speed = Signal(float)          # guest dispatches per second (millions)
@@ -788,6 +804,7 @@ class Session(QObject):
         self.proc.errorOccurred.connect(lambda e: self.log.emit('process error: %s' % e))
         self.seq = 0
         self.frames = 0
+        self.reset_requested = False
         self.state.emit('starting')
         self.proc.start(program, args)
         self.timer.start()
@@ -827,6 +844,8 @@ class Session(QObject):
                 self.state.emit('running')
             if len(line) > 400:
                 line = line[:400] + ' ...'
+            if 'whole-chip reset' in line:
+                self.reset_requested = True
             if line.strip():
                 self.log.emit(line)
 
@@ -843,6 +862,10 @@ class Session(QObject):
             self.shm = None
         self.log.emit('emulator exited with code %s' % code)
         self.state.emit('stopped')
+        if getattr(self, 'reset_requested', False):
+            self.reset_requested = False
+            self.log.emit('the TV restarted itself (whole-chip reset): powering it back on')
+            self.power_on.emit()
 
     def _poll(self):
         m = self.shm
